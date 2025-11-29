@@ -1,47 +1,68 @@
-import React, { useState, useEffect } from 'react';
-import { Applicant, FilterOptions } from '../types/applicant';
-import { Search, Filter, Download, RefreshCw, Upload, Users, Send } from 'lucide-react';
+import React, { useState, useEffect, useCallback, useMemo } from 'react';
+import { Applicant, FilterOptions, TrainingStatus } from '../types/applicant';
+import { Search, Filter, Download, RefreshCw, Upload, Users, Send, Rows } from 'lucide-react';
 import ApplicantTable from './ApplicantTable';
 import EmailModal from './EmailModal';
 
+type StatKey = 'total' | 'pending' | 'ongcWard' | 'rejected' | 'trainingJoined';
+
+const isOngcWardCandidate = (applicant: Applicant): boolean => {
+  if (typeof applicant.isOngcWard === 'boolean') {
+    return applicant.isOngcWard;
+  }
+
+  const occupation = (applicant.fatherMotherOccupation || '').toLowerCase();
+  const guardian = (applicant.guardianOccupationDetails || '').toLowerCase();
+  const keywords = ['ongc', 'oil and natural gas', 'oil & natural gas corporation', 'o.n.g.c'];
+
+  return keywords.some(keyword => occupation.includes(keyword) || guardian.includes(keyword));
+};
+
 interface DashboardProps {
   applicants: Applicant[];
-  onRefresh: () => void;
+  onRefresh: () => Promise<void> | void;
   onApprove: (applicant: Applicant) => void;
   onReject: (applicant: Applicant) => void;
   onBulkApprove: (applicants: Applicant[]) => void;
   onBulkReject: (applicants: Applicant[]) => void;
   onUpload: () => void;
+  onUpdateTrainingStatus: (applicant: Applicant, status: TrainingStatus) => void;
+  onAssignMentor: (applicants: Applicant[]) => void;
 }
 
-const Dashboard: React.FC<DashboardProps> = ({ 
-  applicants, 
-  onRefresh, 
-  onApprove, 
-  onReject, 
+const Dashboard: React.FC<DashboardProps> = ({
+  applicants,
+  onRefresh,
+  onApprove,
+  onReject,
   onBulkApprove,
   onBulkReject,
-  onUpload 
+  onUpload,
+  onUpdateTrainingStatus,
+  onAssignMentor
 }) => {
   const [filteredApplicants, setFilteredApplicants] = useState<Applicant[]>(applicants);
   const [searchTerm, setSearchTerm] = useState('');
   const [filters, setFilters] = useState<FilterOptions>({});
   const [showFilters, setShowFilters] = useState(false);
   const [showClearConfirm, setShowClearConfirm] = useState(false);
-  const [wardFilter, setWardFilter] = useState('');
   const [collegeFilter, setCollegeFilter] = useState('');
   const [locationFilter, setLocationFilter] = useState('');
   const [showEmailModal, setShowEmailModal] = useState(false);
   const [emailRecipients, setEmailRecipients] = useState<Applicant[]>([]);
+  const [activeStat, setActiveStat] = useState<StatKey>('total');
+  // Training is now either not started or joined.
+  const trainingStatusOptions: TrainingStatus[] = ['Not Started', 'Joined'];
+  const [compactMode, setCompactMode] = useState(false);
 
-  useEffect(() => {
-    let filtered = applicants;
+  const applyFilters = useCallback(() => {
+    let filtered = [...applicants];
 
     // Sort by submission timestamp (most recent first)
-    filtered = filtered.sort((a, b) => {
+    filtered.sort((a, b) => {
       const dateA = a.submissionTimestamp ? new Date(a.submissionTimestamp).getTime() : 0;
       const dateB = b.submissionTimestamp ? new Date(b.submissionTimestamp).getTime() : 0;
-      return dateB - dateA; // Descending order (newest first)
+      return dateB - dateA;
     });
 
     // Apply search
@@ -49,7 +70,7 @@ const Dashboard: React.FC<DashboardProps> = ({
       filtered = filtered.filter(applicant =>
         applicant.name.toLowerCase().includes(searchTerm.toLowerCase()) ||
         applicant.email.toLowerCase().includes(searchTerm.toLowerCase()) ||
-        applicant.cpf.toLowerCase().includes(searchTerm.toLowerCase())
+        (applicant.cpf && applicant.cpf.toLowerCase().includes(searchTerm.toLowerCase()))
       );
     }
 
@@ -67,88 +88,133 @@ const Dashboard: React.FC<DashboardProps> = ({
       filtered = filtered.filter(applicant => applicant.status === filters.status);
     }
     if (filters.mentorAssigned) {
-      filtered = filtered.filter(applicant => 
+      filtered = filtered.filter(applicant =>
         filters.mentorAssigned === 'yes' ? applicant.mentorName : !applicant.mentorName
       );
     }
     if (filters.lateApplication !== undefined) {
       filtered = filtered.filter(applicant => applicant.lateApplication === filters.lateApplication);
     }
-    
-    // Apply special filters
-    if (wardFilter === 'ongc') {
-      filtered = filtered.filter(applicant => 
-        applicant.fatherMotherOccupation?.toLowerCase().includes('ongc') ||
-        applicant.fatherMotherOccupation?.toLowerCase().includes('oil and natural gas') ||
-        applicant.guardianOccupationDetails?.toLowerCase().includes('ongc') ||
-        applicant.guardianOccupationDetails?.toLowerCase().includes('oil and natural gas')
-      );
+    if (filters.trainingStatus) {
+      filtered = filtered.filter(applicant => (applicant.trainingStatus || 'Not Started') === filters.trainingStatus);
     }
-    
+    if (filters.isOngcWard !== undefined) {
+      filtered = filtered.filter(applicant => isOngcWardCandidate(applicant) === filters.isOngcWard);
+    }
+
     if (collegeFilter === 'government') {
       filtered = filtered.filter(applicant => {
         const institute = applicant.presentInstitute?.toLowerCase() || '';
-        return institute.includes('iit') || 
-               institute.includes('nit') || 
+        return institute.includes('iit') ||
+               institute.includes('nit') ||
                institute.includes('indian institute') ||
                institute.includes('national institute');
       });
     }
-    
+
     if (locationFilter === 'dehradun') {
-      filtered = filtered.filter(applicant => 
-        applicant.address?.toLowerCase().includes('dehradun') ||
-        applicant.location?.toLowerCase().includes('dehradun')
+      filtered = filtered.filter(applicant =>
+        applicant.address?.toString().toLowerCase().includes('dehradun')
       );
     }
 
     setFilteredApplicants(filtered);
-  }, [applicants, searchTerm, filters, wardFilter, collegeFilter, locationFilter]);
+  }, [applicants, searchTerm, filters, collegeFilter, locationFilter]);
+
+  useEffect(() => {
+    applyFilters();
+  }, [applyFilters]);
 
   const handleFilterChange = (key: keyof FilterOptions, value: any) => {
-    setFilters(prev => ({
-      ...prev,
-      [key]: value === '' ? undefined : value
-    }));
+    setFilters(prev => {
+      const updated: FilterOptions = { ...prev };
+      if (value === '' || value === undefined || value === null) {
+        delete updated[key];
+      } else {
+        (updated as any)[key] = value;
+      }
+      return updated;
+    });
   };
 
   const clearFilters = () => {
     setFilters({});
     setSearchTerm('');
-    setWardFilter('');
     setCollegeFilter('');
     setLocationFilter('');
+    setActiveStat('total');
+  };
+
+  const stripStatFilters = (state: FilterOptions): FilterOptions => {
+    const { status, isOngcWard, trainingStatus, ...rest } = state;
+    return { ...rest };
+  };
+
+  const handleStatClick = async (stat: StatKey) => {
+    try {
+      await Promise.resolve(onRefresh());
+    } catch (e) {
+      console.error('Error refreshing applicants for stat click', e);
+    }
+
+    if (stat === 'total' || activeStat === stat) {
+      setFilters(prev => stripStatFilters(prev));
+      setActiveStat('total');
+      return;
+    }
+
+    setActiveStat(stat);
+    setFilters(prev => {
+      const base = stripStatFilters(prev);
+      const next: FilterOptions = { ...base };
+      switch (stat) {
+        case 'pending':
+          next.status = 'Pending';
+          break;
+        case 'ongcWard':
+          next.isOngcWard = true;
+          break;
+        case 'rejected':
+          next.status = 'Rejected';
+          break;
+        case 'trainingJoined':
+          next.trainingStatus = 'Joined';
+          break;
+      }
+      return next;
+    });
   };
 
   const exportToCSV = () => {
     const headers = [
       'Name', 'Email', 'CPF', 'Term', 'Quota Category', 'Status', 'Late Application',
-      'Mentor Name', 'Institute', 'SGPA', 'Category'
+      'Mentor Name', 'Institute', 'SGPA', 'Category', 'ONGC Ward'
     ];
-    
+
     const csvContent = [
       headers.join(','),
       ...filteredApplicants.map(applicant => [
-        applicant.name,
-        applicant.email,
-        applicant.cpf,
-        applicant.term,
-        applicant.quotaCategory,
-        applicant.status,
+        `"${applicant.name || ''}"`,
+        applicant.email || '',
+        applicant.cpf || '',
+        applicant.term || '',
+        applicant.quotaCategory || '',
+        applicant.status || '',
         applicant.lateApplication ? 'Yes' : 'No',
-        applicant.mentorName || '',
-        applicant.presentInstitute,
-        applicant.lastSemesterSGPA,
-        applicant.category
+        `"${applicant.mentorName || ''}"`,
+        `"${applicant.presentInstitute || ''}"`,
+        applicant.lastSemesterSGPA || '',
+        applicant.category || '',
+        isOngcWardCandidate(applicant) ? 'Yes' : 'No'
       ].join(','))
     ].join('\n');
-    
+
     const blob = new Blob([csvContent], { type: 'text/csv' });
     const url = window.URL.createObjectURL(blob);
     const a = document.createElement('a');
     a.setAttribute('hidden', '');
     a.setAttribute('href', url);
-    a.setAttribute('download', 'internship_applicants.csv');
+    a.setAttribute('download', 'ongc_applicants.csv');
     document.body.appendChild(a);
     a.click();
     document.body.removeChild(a);
@@ -165,17 +231,26 @@ const Dashboard: React.FC<DashboardProps> = ({
     setShowEmailModal(true);
   };
 
-  const stats = {
-    total: filteredApplicants.length,
-    pending: filteredApplicants.filter(a => a.status === 'Pending').length,
-    rejected: filteredApplicants.filter(a => a.status === 'Rejected').length,
-    ongcWards: filteredApplicants.filter(a => 
-      a.fatherMotherOccupation?.toLowerCase().includes('ongc') ||
-      a.fatherMotherOccupation?.toLowerCase().includes('oil and natural gas') ||
-      a.guardianOccupationDetails?.toLowerCase().includes('ongc') ||
-      a.guardianOccupationDetails?.toLowerCase().includes('oil and natural gas')
-    ).length,
-  };
+  const stats = useMemo(() => {
+    const dataset = applicants;
+    return {
+      total: dataset.length,
+      pending: dataset.filter(a => a.status === 'Pending').length,
+      approved: dataset.filter(a => a.status === 'Approved').length,
+      rejected: dataset.filter(a => a.status === 'Rejected').length,
+      shortlisted: dataset.filter(a => a.status === 'Shortlisted').length,
+      ongcWards: dataset.filter(isOngcWardCandidate).length,
+      trainingJoined: dataset.filter(a => a.trainingStatus === 'Joined').length
+    };
+  }, [applicants]);
+
+  const statCards: Array<{ key: StatKey; label: string; value: number; bg: string; labelColor: string; valueColor: string }> = [
+    { key: 'total', label: 'Total Applications', value: stats.total, bg: 'bg-blue-50', labelColor: 'text-blue-700', valueColor: 'text-blue-900' },
+    { key: 'pending', label: 'Pending', value: stats.pending, bg: 'bg-yellow-50', labelColor: 'text-yellow-700', valueColor: 'text-yellow-900' },
+    { key: 'ongcWard', label: 'ONGC Wards', value: stats.ongcWards, bg: 'bg-orange-50', labelColor: 'text-orange-700', valueColor: 'text-orange-900' },
+    { key: 'rejected', label: 'Rejected', value: stats.rejected, bg: 'bg-red-50', labelColor: 'text-red-700', valueColor: 'text-red-900' },
+    { key: 'trainingJoined', label: 'Joined Internship', value: stats.trainingJoined, bg: 'bg-teal-50', labelColor: 'text-teal-700', valueColor: 'text-teal-900' }
+  ];
 
   return (
     <div className="bg-white rounded-lg shadow-md p-6">
@@ -192,12 +267,14 @@ const Dashboard: React.FC<DashboardProps> = ({
             <Upload className="w-4 h-4" />
             <span>Upload Excel</span>
           </button>
+          {/*
           <button
             onClick={() => setShowClearConfirm(true)}
             className="px-4 py-2 bg-red-100 text-red-700 rounded-lg hover:bg-red-200 transition-colors flex items-center space-x-2"
           >
             <span>Clear All Data</span>
           </button>
+          */}
           <button
             onClick={onRefresh}
             className="px-4 py-2 bg-gray-100 text-gray-700 rounded-lg hover:bg-gray-200 transition-colors flex items-center space-x-2"
@@ -214,31 +291,29 @@ const Dashboard: React.FC<DashboardProps> = ({
           </button>
         </div>
       </div>
-
       {/* Statistics */}
-      <div className="grid grid-cols-2 md:grid-cols-4 gap-4 mb-6">
-        <div className="bg-blue-50 p-4 rounded-lg">
-          <p className="text-sm font-medium text-blue-700">Total Applications</p>
-          <p className="text-2xl font-bold text-blue-900">{stats.total}</p>
-        </div>
-        <div className="bg-yellow-50 p-4 rounded-lg">
-          <p className="text-sm font-medium text-yellow-700">Pending</p>
-          <p className="text-2xl font-bold text-yellow-900">{stats.pending}</p>
-        </div>
-        <div className="bg-orange-50 p-4 rounded-lg">
-          <p className="text-sm font-medium text-orange-700">ONGC Wards</p>
-          <p className="text-2xl font-bold text-orange-900">{stats.ongcWards}</p>
-        </div>
-        <div className="bg-red-50 p-4 rounded-lg">
-          <p className="text-sm font-medium text-red-700">Rejected</p>
-          <p className="text-2xl font-bold text-red-900">{stats.rejected}</p>
-        </div>
+      <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-3 2xl:grid-cols-6 gap-4 mb-6">
+        {statCards.map(card => {
+          const isActive = activeStat === card.key;
+          return (
+            <button
+              key={card.key}
+              onClick={() => handleStatClick(card.key)}
+              aria-pressed={isActive}
+              className={`${card.bg} p-4 rounded-lg text-left transition transform ${
+                isActive ? 'ring-2 ring-blue-500 shadow-lg scale-[1.01]' : 'hover:shadow-md'
+              }`}
+            >
+              <p className={`text-sm font-medium ${card.labelColor}`}>{card.label}</p>
+              <p className={`text-2xl font-bold ${card.valueColor}`}>{card.value}</p>
+            </button>
+          );
+        })}
       </div>
-
       {/* Search and Filters */}
       <div className="mb-6">
-        <div className="flex flex-col md:flex-row gap-4 mb-4">
-          <div className="relative flex-1">
+        <div className="flex flex-col xl:flex-row gap-4 mb-4 items-start">
+          <div className="relative flex-1 w-full">
             <Search className="absolute left-3 top-1/2 transform -translate-y-1/2 w-4 h-4 text-gray-400" />
             <input
               type="text"
@@ -248,18 +323,28 @@ const Dashboard: React.FC<DashboardProps> = ({
               className="w-full pl-10 pr-4 py-2 border border-gray-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500"
             />
           </div>
-          <button
-            onClick={() => setShowFilters(!showFilters)}
-            className="px-4 py-2 bg-gray-100 text-gray-700 rounded-lg hover:bg-gray-200 transition-colors flex items-center space-x-2"
-          >
-            <Filter className="w-4 h-4" />
-            <span>Filters</span>
-          </button>
+          <div className="flex items-center gap-3">
+            <button
+              onClick={() => setShowFilters(!showFilters)}
+              className="px-4 py-2 bg-gray-100 text-gray-700 rounded-lg hover:bg-gray-200 transition-colors flex items-center space-x-2"
+            >
+              <Filter className="w-4 h-4" />
+              <span>Filters</span>
+            </button>
+            <button
+              onClick={() => setCompactMode(!compactMode)}
+              className={`px-4 py-2 rounded-lg transition-colors flex items-center space-x-2 ${
+                compactMode ? 'bg-blue-600 text-white' : 'bg-gray-100 text-gray-700 hover:bg-gray-200'
+              }`}
+            >
+              <Rows className="w-4 h-4" />
+              <span>{compactMode ? 'Comfortable View' : 'Compact View'}</span>
+            </button>
+          </div>
         </div>
-
         {showFilters && (
           <div className="bg-gray-50 p-4 rounded-lg">
-            <div className="grid grid-cols-2 md:grid-cols-3 gap-4 mb-4">
+            <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4 mb-4">
               <div>
                 <label className="block text-sm font-medium text-gray-700 mb-1">Term</label>
                 <select
@@ -272,7 +357,7 @@ const Dashboard: React.FC<DashboardProps> = ({
                   <option value="Winter">Winter</option>
                 </select>
               </div>
-              
+
               <div>
                 <label className="block text-sm font-medium text-gray-700 mb-1">Quota Category</label>
                 <select
@@ -285,7 +370,7 @@ const Dashboard: React.FC<DashboardProps> = ({
                   <option value="Reserved">Reserved</option>
                 </select>
               </div>
-              
+
               <div>
                 <label className="block text-sm font-medium text-gray-700 mb-1">Status</label>
                 <select
@@ -297,9 +382,10 @@ const Dashboard: React.FC<DashboardProps> = ({
                   <option value="Pending">Pending</option>
                   <option value="Approved">Approved</option>
                   <option value="Rejected">Rejected</option>
+                  <option value="Shortlisted">Shortlisted</option>
                 </select>
               </div>
-              
+
               <div>
                 <label className="block text-sm font-medium text-gray-700 mb-1">Mentor Assigned</label>
                 <select
@@ -312,21 +398,43 @@ const Dashboard: React.FC<DashboardProps> = ({
                   <option value="no">No</option>
                 </select>
               </div>
-            </div>
-            
-            <div className="grid grid-cols-1 md:grid-cols-3 gap-4 mb-4">
+
               <div>
-                <label className="block text-sm font-medium text-gray-700 mb-1">Ward Filter</label>
+                <label className="block text-sm font-medium text-gray-700 mb-1">Training Status</label>
                 <select
-                  value={wardFilter}
-                  onChange={(e) => setWardFilter(e.target.value)}
+                  value={filters.trainingStatus || ''}
+                  onChange={(e) => handleFilterChange('trainingStatus', e.target.value as TrainingStatus)}
                   className="w-full px-3 py-2 border border-gray-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500"
                 >
-                  <option value="">All Applicants</option>
-                  <option value="ongc">ONGC Employee Wards</option>
+                  <option value="">All Status</option>
+                  {trainingStatusOptions.map(option => (
+                    <option key={option} value={option}>{option}</option>
+                  ))}
                 </select>
               </div>
-              
+
+              <div>
+                <label className="block text-sm font-medium text-gray-700 mb-1">Late Application</label>
+                <select
+                  value={filters.lateApplication === undefined ? '' : filters.lateApplication ? 'yes' : 'no'}
+                  onChange={(e) => {
+                    const value = e.target.value;
+                    if (value === '') {
+                      handleFilterChange('lateApplication', undefined);
+                    } else {
+                      handleFilterChange('lateApplication', value === 'yes');
+                    }
+                  }}
+                  className="w-full px-3 py-2 border border-gray-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500"
+                >
+                  <option value="">All</option>
+                  <option value="yes">Late Applications</option>
+                  <option value="no">On-time Applications</option>
+                </select>
+              </div>
+            </div>
+
+            <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4 mb-4">
               <div>
                 <label className="block text-sm font-medium text-gray-700 mb-1">College Type</label>
                 <select
@@ -338,7 +446,7 @@ const Dashboard: React.FC<DashboardProps> = ({
                   <option value="government">Government (IITs, NITs)</option>
                 </select>
               </div>
-              
+
               <div>
                 <label className="block text-sm font-medium text-gray-700 mb-1">Location</label>
                 <select
@@ -350,8 +458,30 @@ const Dashboard: React.FC<DashboardProps> = ({
                   <option value="dehradun">Dehradun Citizens</option>
                 </select>
               </div>
+
+              <div className="space-y-2">
+                <span className="block text-sm font-medium text-gray-700 mb-1">Special Filters</span>
+                <label className="flex items-center space-x-2 text-sm text-gray-700">
+                  <input
+                    type="checkbox"
+                    className="rounded border-gray-300 text-blue-600 focus:ring-blue-500"
+                    checked={Boolean(filters.isOngcWard)}
+                    onChange={(e) => handleFilterChange('isOngcWard', e.target.checked ? true : undefined)}
+                  />
+                  <span>Show ONGC wards only</span>
+                </label>
+                <label className="flex items-center space-x-2 text-sm text-gray-700">
+                  <input
+                    type="checkbox"
+                    className="rounded border-gray-300 text-blue-600 focus:ring-blue-500"
+                    checked={filters.status === 'Rejected'}
+                    onChange={(e) => handleFilterChange('status', e.target.checked ? 'Rejected' : undefined)}
+                  />
+                  <span>Rejected only</span>
+                </label>
+              </div>
             </div>
-            
+
             <div className="flex justify-end">
               <button
                 onClick={clearFilters}
@@ -363,10 +493,9 @@ const Dashboard: React.FC<DashboardProps> = ({
           </div>
         )}
       </div>
-
       {/* Results */}
-      <ApplicantTable 
-        applicants={filteredApplicants} 
+      <ApplicantTable
+        applicants={filteredApplicants}
         showActions={true}
         showBulkActions={true}
         showEmailButton={true}
@@ -375,14 +504,16 @@ const Dashboard: React.FC<DashboardProps> = ({
         onSecondaryAction={onReject}
         onBulkAction={onBulkApprove}
         onBulkSecondaryAction={onBulkReject}
+        onBulkAssignMentor={onAssignMentor}
         onSendEmails={handleSendEmails}
         actionLabel="Approve"
         secondaryActionLabel="Reject"
         bulkActionLabel="Bulk Approve"
         bulkSecondaryActionLabel="Bulk Reject"
         emailButtonLabel="Send Approval Emails"
+        onTrainingStatusChange={onUpdateTrainingStatus}
+        isCompact={compactMode}
       />
-
       {/* Clear Confirmation Modal */}
       {showClearConfirm && (
         <div className="fixed inset-0 bg-black bg-opacity-50 flex items-center justify-center p-4 z-50">
@@ -408,7 +539,6 @@ const Dashboard: React.FC<DashboardProps> = ({
           </div>
         </div>
       )}
-
       {/* Email Modal */}
       {showEmailModal && (
         <EmailModal

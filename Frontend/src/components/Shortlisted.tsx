@@ -6,23 +6,44 @@ import EmailModal from './EmailModal';
 
 interface ShortlistedProps {
   shortlistedApplicants: Applicant[];
+  onAssignMentor: (applicants: Applicant[]) => void;
 }
 
-const Shortlisted: React.FC<ShortlistedProps> = ({ shortlistedApplicants }) => {
+const Shortlisted: React.FC<ShortlistedProps> = ({ shortlistedApplicants, onAssignMentor }) => {
   const [showEmailModal, setShowEmailModal] = useState(false);
   const [emailRecipients, setEmailRecipients] = useState<Applicant[]>([]);
+  const [activeFilter, setActiveFilter] = useState<{ term?: string; quotaCategory?: string }>({});
 
   const stats = {
     total: shortlistedApplicants.length,
     summer: shortlistedApplicants.filter(a => a.term === 'Summer').length,
     winter: shortlistedApplicants.filter(a => a.term === 'Winter').length,
-    general: shortlistedApplicants.filter(a => a.quotaCategory === 'General').length,
     reserved: shortlistedApplicants.filter(a => a.quotaCategory === 'Reserved').length
   };
 
   const handleSendEmails = (selectedApplicants: Applicant[]) => {
     setEmailRecipients(selectedApplicants);
     setShowEmailModal(true);
+  };
+
+  const filteredApplicants = shortlistedApplicants.filter(applicant => {
+    const matchesTerm = !activeFilter.term || applicant.term === activeFilter.term;
+    const matchesQuota = !activeFilter.quotaCategory || applicant.quotaCategory === activeFilter.quotaCategory;
+    return matchesTerm && matchesQuota;
+  });
+
+  const handleStatClick = (key: 'total' | 'summer' | 'winter' | 'reserved') => {
+    if (key === 'total') {
+      setActiveFilter({});
+      return;
+    }
+    if (key === 'summer') {
+      setActiveFilter({ term: 'Summer' });
+    } else if (key === 'winter') {
+      setActiveFilter({ term: 'Winter' });
+    } else if (key === 'reserved') {
+      setActiveFilter({ quotaCategory: 'Reserved' });
+    }
   };
 
   return (
@@ -37,33 +58,51 @@ const Shortlisted: React.FC<ShortlistedProps> = ({ shortlistedApplicants }) => {
 
       {/* Statistics */}
       <div className="grid grid-cols-2 md:grid-cols-4 gap-4 mb-6">
-        <div className="bg-yellow-50 p-4 rounded-lg">
+        <button
+          type="button"
+          onClick={() => handleStatClick('total')}
+          className="bg-yellow-50 p-4 rounded-lg text-left hover:shadow focus:outline-none focus:ring-2 focus:ring-yellow-400"
+        >
           <p className="text-sm font-medium text-yellow-700">Total Shortlisted</p>
           <p className="text-2xl font-bold text-yellow-900">{stats.total}</p>
-        </div>
-        <div className="bg-orange-50 p-4 rounded-lg">
+        </button>
+        <button
+          type="button"
+          onClick={() => handleStatClick('summer')}
+          className="bg-orange-50 p-4 rounded-lg text-left hover:shadow focus:outline-none focus:ring-2 focus:ring-orange-400"
+        >
           <p className="text-sm font-medium text-orange-700">Summer Term</p>
           <p className="text-2xl font-bold text-orange-900">{stats.summer}</p>
-        </div>
-        <div className="bg-blue-50 p-4 rounded-lg">
+        </button>
+        <button
+          type="button"
+          onClick={() => handleStatClick('winter')}
+          className="bg-blue-50 p-4 rounded-lg text-left hover:shadow focus:outline-none focus:ring-2 focus:ring-blue-400"
+        >
           <p className="text-sm font-medium text-blue-700">Winter Term</p>
           <p className="text-2xl font-bold text-blue-900">{stats.winter}</p>
-        </div>
-        <div className="bg-purple-50 p-4 rounded-lg">
+        </button>
+        <button
+          type="button"
+          onClick={() => handleStatClick('reserved')}
+          className="bg-purple-50 p-4 rounded-lg text-left hover:shadow focus:outline-none focus:ring-2 focus:ring-purple-400"
+        >
           <p className="text-sm font-medium text-purple-700">Reserved Quota</p>
           <p className="text-2xl font-bold text-purple-900">{stats.reserved}</p>
-        </div>
+        </button>
       </div>
 
       {/* Results */}
-      {shortlistedApplicants.length > 0 ? (
+      {filteredApplicants.length > 0 ? (
         <ApplicantTable 
-          applicants={shortlistedApplicants} 
+          applicants={filteredApplicants} 
           showActions={false}
           showBulkActions={true}
           showEmailButton={true}
           onSendEmails={handleSendEmails}
           emailButtonLabel="Send Training Confirmation"
+          onBulkAssignMentor={onAssignMentor}
+          bulkAssignMentorLabel="Assign Mentor"
         />
       ) : (
         <div className="text-center py-12">

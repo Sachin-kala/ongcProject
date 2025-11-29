@@ -12,7 +12,8 @@ const helmet = require('helmet');
 const rateLimit = require('express-rate-limit');
 const compression = require('compression');
 const morgan = require('morgan');
-const sgMail = require('@sendgrid/mail');
+// const path = require('path');
+// const sgMail = require('@sendgrid/mail');
 
 
 
@@ -23,7 +24,7 @@ const {router: authRouter, authenticateToken, requireRole} = require('./routes/a
 
 dotenv.config();
 
-sgMail.setApiKey(process.env.SENDGRID_API_KEY);
+// sgMail.setApiKey(process.env.SENDGRID_API_KEY);
 
 
 
@@ -110,7 +111,19 @@ const corsOptions = {
     optionsSuccessStatus: 200
 };
 
-app.use(cors(corsOptions));
+app.use(cors({
+    origin: '*', // or '*' to allow all origins (not recommended for production)
+    methods: ['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS'],
+    allowedHeaders: ['Content-Type', 'Authorization']
+  }));
+
+// Explicitly handle preflight for all routes
+app.options('*', cors({
+    origin: '*',
+    methods: ['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS'],
+    allowedHeaders: ['Content-Type', 'Authorization']
+}));
+
 app.use(express.json({limit: process.env.MAX_FILE_SIZE || '10mb'}));
 app.use(express.urlencoded({extended: true, limit: process.env.MAX_FILE_SIZE || '10mb'}));
 
@@ -314,13 +327,11 @@ const fillPDFForm = async (applicantData, registrationNumber) => {
         console.log('📄 Filling PDF form with applicant data:', applicantData);
         const templatePath = path.join(__dirname, 'templates', 'template.pdf');
         const fontPath = path.join(__dirname, 'templates', 'NotoSansDevanagari-Regular.ttf');
-
         // Check if template exists
         if (!fs.existsSync(templatePath)) {
             console.warn('PDF template not found at:', templatePath);
             return null;
         }
-
         // Read the template PDF
         const templateBytes = fs.readFileSync(templatePath);
         const pdfDoc = await PDFDocument.load(templateBytes);
@@ -328,11 +339,8 @@ const fillPDFForm = async (applicantData, registrationNumber) => {
         pdfDoc.registerFontkit(fontkit);
         const customFont = await pdfDoc.embedFont(fontBytes);
         const page = pdfDoc.getPages()[0];
-
         const font = await pdfDoc.embedFont(StandardFonts.Helvetica);
         const fontSize = 12;
-
-
         const setFieldValue = (fieldName, value) => {
             if (value === undefined || value === null) {
                 console.warn(`Field "${fieldName}" is undefined or null, skipping.`);
@@ -348,10 +356,8 @@ const fillPDFForm = async (applicantData, registrationNumber) => {
                 console.warn(`No coordinates defined for field "${fieldName}"`);
                 return;
             }
-
             const [x, y] = coord;
             const text = value ? String(value).trim() : '';
-
             page.drawText(text, {
                 x,
                 y,
@@ -360,7 +366,6 @@ const fillPDFForm = async (applicantData, registrationNumber) => {
                 color: rgb(0, 0, 0),
             });
         };
-
         setFieldValue('name', applicantData.name);
         setFieldValue('email', applicantData.email);
         setFieldValue('mobile', applicantData.mobile);
@@ -376,10 +381,8 @@ const fillPDFForm = async (applicantData, registrationNumber) => {
         setFieldValue('cgpa', applicantData.cgpa);
         setFieldValue('percentage', applicantData.percentage);
         setFieldValue('reg', applicantData.reg);
-
-
-        return await pdfDoc.save();
-
+        const pdfBytes = await pdfDoc.save(); // Returns Uint8Array
+        return Buffer.from(pdfBytes); // ✅ Convert to Buffer before returning
     } catch (error) {
         console.error('Error filling PDF form:', error);
         return null;
@@ -406,48 +409,34 @@ app.post('/api/send-email', authenticateToken, async (req, res) => {
         }
 
         // Check if email configuration is available
-        if (!process.env.EMAIL_USER) {
+        if (!process.env.EMAIL_USER || !process.env.EMAIL_PASS) {
             console.log('❌ Email configuration not found');
             return res.status(500).json({
                 success: false,
-                message: 'Email configuration not found. Please configure EMAIL_USER in environment variables.'
+                message: 'Email configuration not found. Please configure EMAIL_USER and EMAIL_PASS in environment variables.'
             });
         }
 
         // Create transporter
         console.log('🔧 Creating email transporter...');
-        // const transporter = createEmailTransporter();
-
-        // Verify transporter configuration unless SIMULATE_EMAIL is enabled or demo user
-        if (process.env.SIMULATE_EMAIL === 'true' || process.env.EMAIL_USER === 'demo@example.com') {
-            console.log('📧 Email simulation enabled - skipping transporter.verify()');
-        }
+        const transporter = createEmailTransporter();
 
         // Email options
         const mailOptions = {
-            from: {
-                email: process.env.EMAIL_USER,
-                name: "ONGC Dehradun - SAIL"
-            },
+            from: `"ONGC Dehradun - SAIL" <${process.env.EMAIL_USER}>`,
             to: to,
             subject: subject,
             html: html,
             text: text || html?.replace(/<[^>]*>/g, ''), // Strip HTML tags for text version
             attachments: []
         };
-        console.log(mailOptions);
-        console.log('LMAO');
+
         // Add PDF template attachment if requested
         if (attachTemplate) {
-            // Attempt to generate a filled PDF using the provided applicant data
             let pdfBuffer = null;
-
             try {
-                // Extract registration number from the email HTML if present
                 const regMatch = html ? html.match(/SAIL-\d{4}-\d{4}/) : null;
                 const registrationNumber = regMatch ? regMatch[0] : (req.body.registrationNumber || '');
-
-                // Build data object safely
                 const data = applicantData ? {
                     name: applicantData.name,
                     age: applicantData.age,
@@ -465,29 +454,21 @@ app.post('/api/send-email', authenticateToken, async (req, res) => {
                     percentage: applicantData.percentageIn10Plus2,
                     college: applicantData.presentInstitute
                 } : null;
-
                 if (data) {
                     pdfBuffer = await fillPDFForm(data, registrationNumber);
+                    console.log('PDF Buffer type:', typeof pdfBuffer); // Debug
+                    console.log('PDF Buffer length:', pdfBuffer.length); // Debug
                 }
             } catch (error) {
                 console.error('Error creating filled PDF:', error);
             }
-
             if (pdfBuffer) {
-                // mailOptions.attachments.push({
-                //     filename: 'ONGC_Internship_Application_Form_Filled.pdf',
-                //     content: pdfBuffer,
-                //     contentType: 'application/pdf'
-                // });
                 mailOptions.attachments.push({
                     filename: 'ONGC_Internship_Application_Form_Filled.pdf',
-                    content: Buffer.from(pdfBuffer).toString("base64"), // convert Uint8Array → base64
-                    type: "application/pdf",   // ✅ use `type` not `contentType`
-                    disposition: "attachment"
+                    content: pdfBuffer, // ✅ Use raw Buffer
+                    contentType: 'application/pdf'
                 });
-
             } else {
-                // Fallback to blank template
                 const templatePath = path.join(__dirname, 'templates', 'template.pdf');
                 try {
                     if (fs.existsSync(templatePath)) {
@@ -514,8 +495,6 @@ app.post('/api/send-email', authenticateToken, async (req, res) => {
             console.log('   📝 Subject:', subject);
             console.log('   📋 Content length:', html ? html.length : text.length, 'characters');
             console.log('   📎 Attachments:', mailOptions.attachments.length);
-
-            // Simulate successful email sending
             info = {
                 messageId: `dev-${Date.now()}@localhost`,
                 accepted: [to],
@@ -523,38 +502,39 @@ app.post('/api/send-email', authenticateToken, async (req, res) => {
                 pending: [],
                 response: '250 OK: Email simulated in development mode'
             };
-
-            // Add a small delay to simulate sending time
             await new Promise(resolve => setTimeout(resolve, 1000));
             console.log('✅ Email simulation completed successfully');
         } else {
             console.log('📧 Production mode: Sending actual email');
-            let [response] = await sgMail.send(mailOptions);
-            console.log('✅ Email sent:', response.statusCode);
-            return res.json({
-                success: true,
-                message: 'Email sent successfully',
-                messageId: response.statusCode
-            });
-            // info = await transporter.sendMail(mailOptions);
+            info = await transporter.sendMail(mailOptions);
+            console.log('✅ Email sent:', info.messageId);
         }
 
-        console.log('Email sent successfully:', {
-            messageId: info.messageId,
-            to: to,
-            subject: subject
-        });
+        // Persist email-sent state to the applicant so all browsers share the same flag
+        if (req.body.emailType && req.body.applicantData && req.body.applicantData._id) {
+            try {
+                const applicantRecord = await Applicant.findById(req.body.applicantData._id);
+                if (applicantRecord) {
+                    if (!Array.isArray(applicantRecord.emailsSent)) {
+                        applicantRecord.emailsSent = [];
+                    }
+                    if (!applicantRecord.emailsSent.includes(req.body.emailType)) {
+                        applicantRecord.emailsSent.push(req.body.emailType);
+                        await applicantRecord.save();
+                    }
+                }
+            } catch (persistError) {
+                console.error('Failed to record email-sent flag on applicant:', persistError);
+            }
+        }
 
         res.json({
             success: true,
             message: 'Email sent successfully',
             messageId: info.messageId
         });
-
     } catch (error) {
         console.error('Email sending error:', error);
-
-        // Handle specific email errors
         let errorMessage = 'Failed to send email';
         if (error.code === 'EAUTH') {
             errorMessage = 'Email authentication failed. Please check your email credentials.';
@@ -563,7 +543,6 @@ app.post('/api/send-email', authenticateToken, async (req, res) => {
         } else if (error.responseCode === 550) {
             errorMessage = 'Email rejected by recipient server. Please check the recipient email address.';
         }
-
         res.status(500).json({
             success: false,
             message: errorMessage,
@@ -572,29 +551,24 @@ app.post('/api/send-email', authenticateToken, async (req, res) => {
     }
 });
 
+
 // Bulk email sending endpoint
 app.post('/api/send-bulk-emails', authenticateToken, async (req, res) => {
     try {
-        const {emails} = req.body; // Array of { to, subject, html, text, attachTemplate } objects
-
+        const {emails} = req.body;
         if (!emails || !Array.isArray(emails) || emails.length === 0) {
             return res.status(400).json({
                 success: false,
                 message: 'Invalid emails array provided'
             });
         }
-
-        // Check if email configuration is available
         if (!process.env.EMAIL_USER || !process.env.EMAIL_PASS) {
             return res.status(500).json({
                 success: false,
                 message: 'Email configuration not found'
             });
         }
-
         const transporter = createEmailTransporter();
-
-        // Verify transporter (skip in development with demo credentials)
         if (process.env.EMAIL_USER !== 'demo@example.com') {
             try {
                 await transporter.verify();
@@ -607,13 +581,10 @@ app.post('/api/send-bulk-emails', authenticateToken, async (req, res) => {
         } else {
             console.log('📧 Bulk email: Development mode detected (demo credentials)');
         }
-
         const results = [];
-        const batchSize = 5; // Send emails in batches to avoid overwhelming the server
-
+        const batchSize = 5;
         for (let i = 0; i < emails.length; i += batchSize) {
             const batch = emails.slice(i, i + batchSize);
-
             const batchPromises = batch.map(async (emailData) => {
                 try {
                     const mailOptions = {
@@ -624,35 +595,25 @@ app.post('/api/send-bulk-emails', authenticateToken, async (req, res) => {
                         text: emailData.text || emailData.html?.replace(/<[^>]*>/g, ''),
                         attachments: []
                     };
-
-                    // Add PDF template attachment if requested
                     if (emailData.attachTemplate) {
-                        // Try to fill PDF with applicant data if available
                         let pdfBuffer = null;
-
                         if (emailData.applicantData) {
                             try {
-                                // Extract registration number from email content
                                 const regMatch = emailData.html ? emailData.html.match(/SAIL-\d{4}-\d{4}/) : null;
                                 const registrationNumber = regMatch ? regMatch[0] : '';
-
                                 pdfBuffer = await fillPDFForm(emailData.applicantData, registrationNumber);
                             } catch (error) {
                                 console.error(`Error creating filled PDF for ${emailData.to}:`, error);
                             }
                         }
-
                         if (pdfBuffer) {
-                            // Use filled PDF
                             mailOptions.attachments.push({
                                 filename: 'ONGC_Internship_Application_Form_Filled.pdf',
                                 content: pdfBuffer,
                                 contentType: 'application/pdf'
                             });
                         } else {
-                            // Fallback to blank template
                             const templatePath = path.join(__dirname, 'templates', 'template.pdf');
-
                             try {
                                 if (fs.existsSync(templatePath)) {
                                     mailOptions.attachments.push({
@@ -666,7 +627,6 @@ app.post('/api/send-bulk-emails', authenticateToken, async (req, res) => {
                             }
                         }
                     }
-
                     let info;
                     if (process.env.EMAIL_USER === 'demo@example.com') {
                         console.log(`📧 Simulating bulk email to: ${emailData.to}`);
@@ -677,12 +637,10 @@ app.post('/api/send-bulk-emails', authenticateToken, async (req, res) => {
                             pending: [],
                             response: '250 OK: Bulk email simulated in development mode'
                         };
-                        // Small delay to simulate sending
                         await new Promise(resolve => setTimeout(resolve, 500));
                     } else {
                         info = await transporter.sendMail(mailOptions);
                     }
-
                     return {
                         to: emailData.to,
                         success: true,
@@ -697,19 +655,14 @@ app.post('/api/send-bulk-emails', authenticateToken, async (req, res) => {
                     };
                 }
             });
-
             const batchResults = await Promise.all(batchPromises);
             results.push(...batchResults);
-
-            // Add delay between batches to avoid rate limiting
             if (i + batchSize < emails.length) {
                 await new Promise(resolve => setTimeout(resolve, 1000));
             }
         }
-
         const successCount = results.filter(r => r.success).length;
         const failureCount = results.filter(r => !r.success).length;
-
         res.json({
             success: true,
             message: `Bulk email sending completed. ${successCount} sent, ${failureCount} failed.`,
@@ -720,7 +673,6 @@ app.post('/api/send-bulk-emails', authenticateToken, async (req, res) => {
                 failed: failureCount
             }
         });
-
     } catch (error) {
         console.error('Bulk email sending error:', error);
         res.status(500).json({
@@ -731,11 +683,14 @@ app.post('/api/send-bulk-emails', authenticateToken, async (req, res) => {
     }
 });
 
+
 // Authentication routes (SQL Database)
 app.use('/api/auth', authRouter);
 
 // Applicant routes (MongoDB)
+const mentorRouter = require('./routes/mentors');
 const applicantRouter = require('./routes/applicants');
+app.use('/api/mentors', mentorRouter);
 app.use('/api/applicants', applicantRouter);
 
 // Legacy route redirects (for backward compatibility)
@@ -760,36 +715,26 @@ app.get('/api/health', (req, res) => {
         email: emailConfigured ? 'Configured' : 'Not Configured'
     });
 });
-
 // Test email endpoint (no authentication required)
 app.post('/api/test-email', async (req, res) => {
     try {
         const {to, subject, html} = req.body;
-
         console.log('📧 Test email request received:');
         console.log(`   📮 To: ${to}`);
         console.log(`   📝 Subject: ${subject}`);
-
-        // Validate required fields
         if (!to || !subject || !html) {
             return res.status(400).json({
                 success: false,
                 message: 'Missing required fields: to, subject, html'
             });
         }
-
-        // Check if email configuration is available
         if (!process.env.EMAIL_USER || !process.env.EMAIL_PASS) {
             return res.status(500).json({
                 success: false,
                 message: 'Email configuration not found. Please configure EMAIL_USER and EMAIL_PASS in environment variables.'
             });
         }
-
-        // Create transporter
         const transporter = createEmailTransporter();
-
-        // Verify transporter configuration (skip in development with demo credentials)
         if (process.env.EMAIL_USER !== 'demo@example.com') {
             try {
                 await transporter.verify();
@@ -804,17 +749,13 @@ app.post('/api/test-email', async (req, res) => {
         } else {
             console.log('📧 Test email: Development mode detected (demo credentials)');
         }
-
-        // Email options
         const mailOptions = {
             from: `"ONGC Dehradun - SAIL" <${process.env.EMAIL_USER}>`,
             to: to,
             subject: subject,
             html: html,
-            text: html.replace(/<[^>]*>/g, '') // Strip HTML tags for text version
+            text: html.replace(/<[^>]*>/g, '')
         };
-
-        // Send email (or simulate in development mode)
         let info;
         if (process.env.EMAIL_USER === 'demo@example.com') {
             console.log('📧 Development mode: Simulating test email send');
@@ -831,29 +772,24 @@ app.post('/api/test-email', async (req, res) => {
         } else {
             info = await transporter.sendMail(mailOptions);
         }
-
         console.log('✅ Test email sent successfully:', {
             messageId: info.messageId,
             to: to,
             subject: subject
         });
-
         res.json({
             success: true,
             message: 'Test email sent successfully',
             messageId: info.messageId
         });
-
     } catch (error) {
         console.error('❌ Test email sending error:', error);
-
         let errorMessage = 'Failed to send test email';
         if (error.code === 'EAUTH') {
             errorMessage = 'Email authentication failed. Please check your email credentials.';
         } else if (error.code === 'ECONNECTION') {
             errorMessage = 'Failed to connect to email server. Please check your network connection.';
         }
-
         res.status(500).json({
             success: false,
             message: errorMessage,
@@ -861,6 +797,7 @@ app.post('/api/test-email', async (req, res) => {
         });
     }
 });
+
 
 // Error handling
 app.use((error, req, res, next) => {
@@ -893,10 +830,13 @@ const startServer = async () => {
         // Connect to MongoDB for all data (authentication and applicants)
         await connectDB();
 
-        const server = app.listen(PORT, () => {
-            console.log(`🚀 Server running on port ${PORT}`);
+        
+
+
+        const server = app.listen(PORT,'0.0.0.0', () => {
+            console.log(`🚀 Server running on port http://0.0.0.0:${PORT}`);
             console.log(`🌍 Environment: ${process.env.NODE_ENV || 'production'}`);
-            console.log(`📊 Health check: http://localhost:${PORT}/api/health`);
+            console.log(`📊 Health check: http://localhost                                                                        :${PORT}/api/health`);
             console.log('🔐 Authentication Demo credentials:');
             console.log('   HR Manager: hr@ongc.co.in / password123');
             console.log('   Admin: admin@ongc.co.in / admin123');
@@ -926,5 +866,18 @@ const startServer = async () => {
         process.exit(1);
     }
 };
+//change by 11 nov
+const __dirname1 = path.resolve();
+
+if (process.env.NODE_ENV === 'production'|| true) {
+
+    app.use(express.static(path.join(__dirname1,'Frontend','dist')));
+
+    app.get('*',(req, res )=>{
+        
+        res.sendFile(path.resolve(__dirname1, 'Frontend', 'dist', 'index.html'));
+    });
+    
+}
 
 startServer();

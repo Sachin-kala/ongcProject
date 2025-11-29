@@ -8,12 +8,14 @@ interface ApprovedCandidatesProps {
   approvedApplicants: Applicant[];
   onShortlist: (applicant: Applicant) => void;
   onRemoveFromApproved: (applicant: Applicant) => void;
+  onAssignMentor: (applicants: Applicant[]) => void;
 }
 
 const ApprovedCandidates: React.FC<ApprovedCandidatesProps> = ({ 
   approvedApplicants, 
   onShortlist, 
-  onRemoveFromApproved 
+  onRemoveFromApproved,
+  onAssignMentor
 }) => {
   const [searchTerm, setSearchTerm] = useState('');
   const [showFilters, setShowFilters] = useState(false);
@@ -22,14 +24,15 @@ const ApprovedCandidates: React.FC<ApprovedCandidatesProps> = ({
   const [filters, setFilters] = useState({
     approvalType: '',
     term: '',
-    quotaCategory: ''
+    quotaCategory: '',
+    ongcWardOnly: false
   });
 
   const filteredApplicants = approvedApplicants.filter(applicant => {
     const matchesSearch = !searchTerm || 
       applicant.name.toLowerCase().includes(searchTerm.toLowerCase()) ||
       applicant.email.toLowerCase().includes(searchTerm.toLowerCase()) ||
-      applicant.cpf.toLowerCase().includes(searchTerm.toLowerCase());
+      (applicant.cpf || '').toLowerCase().includes(searchTerm.toLowerCase());
 
     const matchesApprovalType = !filters.approvalType || 
       (filters.approvalType === 'auto' && applicant.autoApproved) ||
@@ -37,15 +40,16 @@ const ApprovedCandidates: React.FC<ApprovedCandidatesProps> = ({
 
     const matchesTerm = !filters.term || applicant.term === filters.term;
     const matchesQuota = !filters.quotaCategory || applicant.quotaCategory === filters.quotaCategory;
+    const isOngc = applicant.isOngcWard || (applicant.approvalReason || '').toLowerCase().includes('ongc');
+    const matchesOngcWard = !filters.ongcWardOnly || isOngc;
 
-    return matchesSearch && matchesApprovalType && matchesTerm && matchesQuota;
+    return matchesSearch && matchesApprovalType && matchesTerm && matchesQuota && matchesOngcWard;
   });
 
   const stats = {
     total: approvedApplicants.length,
-    autoApproved: approvedApplicants.filter(a => a.autoApproved).length,
     manuallyApproved: approvedApplicants.filter(a => a.manuallyApproved).length,
-    ongcWards: approvedApplicants.filter(a => a.autoApproved && a.approvalReason === 'ONGC Employee Ward').length
+    ongcWards: approvedApplicants.filter(a => a.isOngcWard || (a.approvalReason || '').toLowerCase().includes('ongc')).length
   };
 
   const handleFilterChange = (key: string, value: string) => {
@@ -59,9 +63,22 @@ const ApprovedCandidates: React.FC<ApprovedCandidatesProps> = ({
     setFilters({
       approvalType: '',
       term: '',
-      quotaCategory: ''
+      quotaCategory: '',
+      ongcWardOnly: false
     });
     setSearchTerm('');
+  };
+
+  const handleStatClick = (key: 'total' | 'manual' | 'ongc') => {
+    if (key === 'total') {
+      clearFilters();
+      return;
+    }
+    if (key === 'manual') {
+      setFilters(prev => ({ ...prev, approvalType: 'manual', ongcWardOnly: false }));
+    } else if (key === 'ongc') {
+      setFilters(prev => ({ ...prev, approvalType: '', ongcWardOnly: true }));
+    }
   };
 
   const handleBulkShortlist = (selectedApplicants: Applicant[]) => {
@@ -70,6 +87,10 @@ const ApprovedCandidates: React.FC<ApprovedCandidatesProps> = ({
 
   const handleBulkRemove = (selectedApplicants: Applicant[]) => {
     selectedApplicants.forEach(applicant => onRemoveFromApproved(applicant));
+  };
+
+  const handleAssignMentor = (selectedApplicants: Applicant[]) => {
+    onAssignMentor(selectedApplicants);
   };
 
   const handleSendEmails = (selectedApplicants: Applicant[]) => {
@@ -88,23 +109,31 @@ const ApprovedCandidates: React.FC<ApprovedCandidatesProps> = ({
       </div>
 
       {/* Statistics */}
-      <div className="grid grid-cols-2 md:grid-cols-4 gap-4 mb-6">
-        <div className="bg-green-50 p-4 rounded-lg">
+      <div className="grid grid-cols-2 md:grid-cols-3 gap-4 mb-6">
+        <button
+          type="button"
+          onClick={() => handleStatClick('total')}
+          className="bg-green-50 p-4 rounded-lg text-left hover:shadow focus:outline-none focus:ring-2 focus:ring-green-400"
+        >
           <p className="text-sm font-medium text-green-700">Total Approved</p>
           <p className="text-2xl font-bold text-green-900">{stats.total}</p>
-        </div>
-        <div className="bg-blue-50 p-4 rounded-lg">
-          <p className="text-sm font-medium text-blue-700">Auto Approved</p>
-          <p className="text-2xl font-bold text-blue-900">{stats.autoApproved}</p>
-        </div>
-        <div className="bg-purple-50 p-4 rounded-lg">
+        </button>
+        <button
+          type="button"
+          onClick={() => handleStatClick('manual')}
+          className="bg-purple-50 p-4 rounded-lg text-left hover:shadow focus:outline-none focus:ring-2 focus:ring-purple-400"
+        >
           <p className="text-sm font-medium text-purple-700">Manual Approved</p>
           <p className="text-2xl font-bold text-purple-900">{stats.manuallyApproved}</p>
-        </div>
-        <div className="bg-orange-50 p-4 rounded-lg">
+        </button>
+        <button
+          type="button"
+          onClick={() => handleStatClick('ongc')}
+          className="bg-orange-50 p-4 rounded-lg text-left hover:shadow focus:outline-none focus:ring-2 focus:ring-orange-400"
+        >
           <p className="text-sm font-medium text-orange-700">ONGC Wards</p>
           <p className="text-2xl font-bold text-orange-900">{stats.ongcWards}</p>
-        </div>
+        </button>
       </div>
 
       {/* Search and Filters */}
@@ -131,7 +160,7 @@ const ApprovedCandidates: React.FC<ApprovedCandidatesProps> = ({
 
         {showFilters && (
           <div className="bg-gray-50 p-4 rounded-lg">
-            <div className="grid grid-cols-1 md:grid-cols-3 gap-4 mb-4">
+            <div className="grid grid-cols-1 md:grid-cols-4 gap-4 mb-4">
               <div>
                 <label className="block text-sm font-medium text-gray-700 mb-1">Approval Type</label>
                 <select
@@ -170,6 +199,16 @@ const ApprovedCandidates: React.FC<ApprovedCandidatesProps> = ({
                   <option value="Reserved">Reserved</option>
                 </select>
               </div>
+              <div className="flex items-center space-x-2 mt-6">
+                <input
+                  id="ongcWardOnly"
+                  type="checkbox"
+                  checked={filters.ongcWardOnly}
+                  onChange={(e) => setFilters(prev => ({ ...prev, ongcWardOnly: e.target.checked }))}
+                  className="rounded border-gray-300 text-green-600 focus:ring-green-500"
+                />
+                <label htmlFor="ongcWardOnly" className="text-sm text-gray-700">ONGC wards only</label>
+              </div>
             </div>
             
             <div className="flex justify-end">
@@ -195,6 +234,7 @@ const ApprovedCandidates: React.FC<ApprovedCandidatesProps> = ({
         onSecondaryAction={onRemoveFromApproved}
         onBulkAction={handleBulkShortlist}
         onBulkSecondaryAction={handleBulkRemove}
+        onBulkAssignMentor={handleAssignMentor}
         onSendEmails={handleSendEmails}
         actionLabel="Shortlist"
         secondaryActionLabel="Remove"

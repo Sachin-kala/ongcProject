@@ -13,6 +13,7 @@ const FileUpload: React.FC<FileUploadProps> = ({ onDataProcessed, onProgressUpda
   const [isProcessing, setIsProcessing] = useState(false);
   const [uploadStatus, setUploadStatus] = useState<'idle' | 'success' | 'error'>('idle');
   const [statusMessage, setStatusMessage] = useState('');
+  const [fileName, setFileName] = useState('');
 
   const handleDragOver = useCallback((e: React.DragEvent) => {
     e.preventDefault();
@@ -27,9 +28,9 @@ const FileUpload: React.FC<FileUploadProps> = ({ onDataProcessed, onProgressUpda
   const handleDrop = useCallback((e: React.DragEvent) => {
     e.preventDefault();
     setIsDragging(false);
-    
     const files = Array.from(e.dataTransfer.files);
     if (files.length > 0) {
+      setFileName(files[0].name);
       handleFileUpload(files[0]);
     }
   }, []);
@@ -37,6 +38,7 @@ const FileUpload: React.FC<FileUploadProps> = ({ onDataProcessed, onProgressUpda
   const handleFileSelect = useCallback((e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     if (file) {
+      setFileName(file.name);
       handleFileUpload(file);
     }
   }, []);
@@ -44,7 +46,7 @@ const FileUpload: React.FC<FileUploadProps> = ({ onDataProcessed, onProgressUpda
   const handleFileUpload = async (file: File) => {
     setIsProcessing(true);
     setUploadStatus('idle');
-    setStatusMessage('');
+    setStatusMessage('Processing file...');
 
     try {
       // Check file type
@@ -56,11 +58,15 @@ const FileUpload: React.FC<FileUploadProps> = ({ onDataProcessed, onProgressUpda
       // Parse file
       setStatusMessage('Parsing file...');
       let rawData: any[];
-      
+
       if (fileExtension === 'csv') {
         rawData = await parseCSVFile(file);
       } else {
         rawData = await parseExcelFile(file);
+      }
+
+      if (!rawData || rawData.length === 0) {
+        throw new Error('No data found in the file');
       }
 
       // Update progress
@@ -75,6 +81,10 @@ const FileUpload: React.FC<FileUploadProps> = ({ onDataProcessed, onProgressUpda
       setStatusMessage('Validating data...');
       const { valid, errors, duplicates } = validateApplicantData(rawData);
 
+      if (valid.length === 0) {
+        throw new Error('No valid applicant data found in the file. Please check the file format.');
+      }
+
       // Update final progress
       onProgressUpdate({
         total: rawData.length,
@@ -83,19 +93,24 @@ const FileUpload: React.FC<FileUploadProps> = ({ onDataProcessed, onProgressUpda
         warnings: []
       });
 
-      if (valid.length === 0) {
-        throw new Error('No valid data found in the file');
-      }
-
       // Send to parent component
       onDataProcessed(valid);
-      
       setUploadStatus('success');
       const totalIssues = errors.length + duplicates.length;
-      setStatusMessage(`Successfully processed ${valid.length} applicants${totalIssues > 0 ? ` (${duplicates.length} duplicates skipped, ${errors.length} errors)` : ''}`);
+      setStatusMessage(`Successfully processed ${valid.length} applicants${
+        totalIssues > 0 ? ` (${duplicates.length} duplicates skipped, ${errors.length} errors)` : ''
+      }`);
+
     } catch (error) {
       setUploadStatus('error');
       setStatusMessage(error instanceof Error ? error.message : 'An error occurred during processing');
+      console.error('File upload error:', error);
+      onProgressUpdate({
+        total: 0,
+        processed: 0,
+        errors: [error instanceof Error ? error.message : 'Unknown error'],
+        warnings: []
+      });
     } finally {
       setIsProcessing(false);
     }
@@ -104,12 +119,10 @@ const FileUpload: React.FC<FileUploadProps> = ({ onDataProcessed, onProgressUpda
   return (
     <div className="bg-white rounded-lg shadow-md p-6 mb-6">
       <h2 className="text-xl font-semibold text-gray-900 mb-4">Upload Internship Applications</h2>
-      
+
       <div
         className={`border-2 border-dashed rounded-lg p-8 text-center transition-colors ${
-          isDragging
-            ? 'border-blue-500 bg-blue-50'
-            : 'border-gray-300 hover:border-gray-400'
+          isDragging ? 'border-blue-500 bg-blue-50' : 'border-gray-300 hover:border-gray-400'
         }`}
         onDragOver={handleDragOver}
         onDragLeave={handleDragLeave}
@@ -119,7 +132,7 @@ const FileUpload: React.FC<FileUploadProps> = ({ onDataProcessed, onProgressUpda
           <div className={`p-3 rounded-full ${isDragging ? 'bg-blue-100' : 'bg-gray-100'}`}>
             <Upload className={`w-8 h-8 ${isDragging ? 'text-blue-600' : 'text-gray-600'}`} />
           </div>
-          
+
           <div>
             <p className="text-lg font-medium text-gray-900">
               {isDragging ? 'Drop your file here' : 'Drag and drop your Excel file'}
@@ -128,7 +141,7 @@ const FileUpload: React.FC<FileUploadProps> = ({ onDataProcessed, onProgressUpda
               Supports .xlsx, .xls, and .csv files
             </p>
           </div>
-          
+
           <div className="flex items-center space-x-4">
             <span className="text-sm text-gray-500">or</span>
             <label className="inline-flex items-center px-4 py-2 bg-blue-600 text-white rounded-lg hover:bg-blue-700 transition-colors cursor-pointer">
@@ -144,6 +157,15 @@ const FileUpload: React.FC<FileUploadProps> = ({ onDataProcessed, onProgressUpda
           </div>
         </div>
       </div>
+
+      {fileName && (
+        <div className="mt-4 p-4 bg-gray-50 rounded-lg">
+          <div className="flex items-center space-x-3">
+            <FileText className="w-5 h-5 text-gray-600" />
+            <span className="text-sm font-medium text-gray-700">Selected file: {fileName}</span>
+          </div>
+        </div>
+      )}
 
       {(isProcessing || uploadStatus !== 'idle') && (
         <div className="mt-4 p-4 bg-gray-50 rounded-lg">

@@ -545,7 +545,11 @@ export const validateApplicantData = (data: any[]): { valid: Applicant[]; errors
         ]) || 'Pending',
         
         uploadDate: new Date(),
-        processedBy: 'admin'
+        processedBy: 'admin',
+        trainingStatus: 'Not Started',
+        trainingStartDate: null,
+        trainingJoinDate: null,
+        isOngcWard: false
       };
       
       // Only validate truly required fields to ensure 100% success rate
@@ -565,6 +569,7 @@ export const validateApplicantData = (data: any[]): { valid: Applicant[]; errors
       applicant.term = computeTerm();
       applicant.quotaCategory = computeQuotaCategory(applicant.category || '');
       applicant.lateApplication = computeLateApplication(applicant.mentorDetailsAvailable || '');
+      applicant.isOngcWard = isOngcWardApplicant(applicant);
       
       // Add to seen sets to prevent duplicates
       if (email) {
@@ -624,4 +629,20 @@ const computeLateApplication = (mentorDetailsAvailable: string): boolean => {
   deadline.setDate(deadline.getDate() - 30);
   
   return new Date() > deadline && hasMentorSupport;
+};
+
+const isOngcWardApplicant = (applicant: Partial<Applicant>): boolean => {
+  const keywords = [
+    'ongc',
+    'oil and natural gas',
+    'oil & natural gas corporation',
+    'o.n.g.c'
+  ];
+
+  const fatherOccupation = (applicant.fatherMotherOccupation || '').toLowerCase();
+  const guardianOccupation = (applicant.guardianOccupationDetails || '').toLowerCase();
+
+  return keywords.some(keyword =>
+    fatherOccupation.includes(keyword) || guardianOccupation.includes(keyword)
+  );
 };

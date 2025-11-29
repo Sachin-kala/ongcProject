@@ -1,6 +1,6 @@
 import React, { useState } from 'react';
-import { Applicant } from '../types/applicant';
-import { ChevronLeft, ChevronRight, Eye, Mail, Phone, CheckCircle, XCircle, Star, ArrowLeft, Send } from 'lucide-react';
+import { Applicant, TrainingStatus } from '../types/applicant';
+import { ChevronLeft, ChevronRight, Eye, Mail, Phone, CheckCircle, XCircle, Star, ArrowLeft, Send, UserPlus } from 'lucide-react';
 
 interface ApplicantTableProps {
   applicants: Applicant[];
@@ -22,9 +22,13 @@ interface ApplicantTableProps {
   bulkSecondaryActionLabel?: string;
   emailButtonLabel?: string;
   showEmailButton?: boolean;
+  onBulkAssignMentor?: (applicants: Applicant[]) => void;
+  bulkAssignMentorLabel?: string;
+  onTrainingStatusChange?: (applicant: Applicant, status: TrainingStatus) => void;
+  isCompact?: boolean;
 }
 
-const ApplicantTable: React.FC<ApplicantTableProps> = ({ 
+const ApplicantTable: React.FC<ApplicantTableProps> = ({
   applicants,
   showActions = false,
   actionType = 'approve',
@@ -43,14 +47,17 @@ const ApplicantTable: React.FC<ApplicantTableProps> = ({
   bulkActionLabel = 'Bulk Approve',
   bulkSecondaryActionLabel = 'Bulk Reject',
   emailButtonLabel = 'Send Emails',
-  showEmailButton = false
+  showEmailButton = false,
+  onBulkAssignMentor,
+  bulkAssignMentorLabel = 'Assign Mentor',
+  onTrainingStatusChange,
+  isCompact = false
 }) => {
   const [currentPage, setCurrentPage] = useState(1);
-  const [itemsPerPage] = useState(50); // Changed to 50 records per page
+  const itemsPerPage = isCompact ? 75 : 50;
   const [selectedApplicant, setSelectedApplicant] = useState<Applicant | null>(null);
   const [selectedApplicants, setSelectedApplicants] = useState<Set<string>>(new Set());
 
-  // Set default icons based on action type
   const ActionIcon = actionIcon || (actionType === 'approve' ? CheckCircle : Star);
   const SecondaryActionIcon = secondaryActionIcon || (actionType === 'approve' ? XCircle : ArrowLeft);
 
@@ -70,6 +77,7 @@ const ApplicantTable: React.FC<ApplicantTableProps> = ({
   };
 
   const formatSubmissionTime = (date: Date) => {
+    if (!date) return 'N/A';
     return new Date(date).toLocaleString('en-IN', {
       day: '2-digit',
       month: 'short',
@@ -80,18 +88,56 @@ const ApplicantTable: React.FC<ApplicantTableProps> = ({
     });
   };
 
+  const formatTrainingDate = (date?: Date | string | null) => {
+    if (!date) return 'N/A';
+    const parsedDate = new Date(date);
+    if (isNaN(parsedDate.getTime())) return 'N/A';
+    return parsedDate.toLocaleDateString('en-IN', {
+      day: '2-digit',
+      month: 'short',
+      year: 'numeric'
+    });
+  };
+
+  const formatAddress = (address: any) => {
+    if (!address) return 'N/A';
+
+    if (typeof address === 'string') return address;
+
+    if (typeof address === 'object') {
+      const { street, city, state, pincode, country } = address;
+      const parts = [street, city, state, pincode, country].filter(Boolean);
+      return parts.join(', ') || 'N/A';
+    }
+
+    return 'N/A';
+  };
+
   const getStatusColor = (status: string) => {
-    switch (status.toLowerCase()) {
+    switch (status?.toLowerCase()) {
       case 'approved':
         return 'bg-green-100 text-green-800';
       case 'rejected':
         return 'bg-red-100 text-red-800';
       case 'pending':
         return 'bg-yellow-100 text-yellow-800';
+      case 'shortlisted':
+        return 'bg-blue-100 text-blue-800';
       default:
         return 'bg-gray-100 text-gray-800';
     }
   };
+
+  const getTrainingStatusColor = (status?: TrainingStatus | string) => {
+    const palette: Record<string, string> = {
+      'Not Started': 'bg-gray-100 text-gray-800',
+      Joined: 'bg-green-100 text-green-800'
+    };
+    return palette[status || ''] || 'bg-gray-100 text-gray-800';
+  };
+
+  // Only two states remain: Not Started and Joined
+  const trainingOptions: TrainingStatus[] = ['Not Started', 'Joined'];
 
   const handleSelectAll = (checked: boolean) => {
     if (checked) {
@@ -116,9 +162,22 @@ const ApplicantTable: React.FC<ApplicantTableProps> = ({
     return applicants.filter(a => selectedApplicants.has(a.email));
   };
 
-  const isAllSelected = currentApplicants.length > 0 && 
+  const handleRowClick = (email: string) => {
+    const isSelected = selectedApplicants.has(email);
+    handleSelectApplicant(email, !isSelected);
+  };
+
+  const isAllSelected = currentApplicants.length > 0 &&
     currentApplicants.every(a => selectedApplicants.has(a.email));
+
   const isIndeterminate = selectedApplicants.size > 0 && !isAllSelected;
+
+  const tableTextClass = isCompact ? 'text-sm' : 'text-base';
+  const cellPadding = isCompact ? 'px-3 py-2' : 'px-4 py-3';
+  const actionButtonPadding = isCompact ? 'px-2 py-1 text-[11px]' : 'px-3 py-1 text-xs';
+  const trainingSelectClasses = isCompact
+    ? 'w-full px-2 py-1 border border-gray-300 rounded-md text-xs focus:outline-none focus:ring-2 focus:ring-blue-500'
+    : 'w-full px-3 py-2 border border-gray-300 rounded-md text-sm focus:outline-none focus:ring-2 focus:ring-blue-500';
 
   return (
     <div className="space-y-4">
@@ -157,6 +216,15 @@ const ApplicantTable: React.FC<ApplicantTableProps> = ({
                   <span>{bulkSecondaryActionLabel}</span>
                 </button>
               )}
+              {onBulkAssignMentor && (
+                <button
+                  onClick={() => onBulkAssignMentor(getSelectedApplicants())}
+                  className="px-3 py-1 bg-purple-600 text-white rounded-lg hover:bg-purple-700 transition-colors flex items-center space-x-1 text-sm"
+                >
+                  <UserPlus className="w-3 h-3" />
+                  <span>{bulkAssignMentorLabel}</span>
+                </button>
+              )}
               <button
                 onClick={() => setSelectedApplicants(new Set())}
                 className="px-3 py-1 text-gray-600 hover:text-gray-800 transition-colors text-sm"
@@ -167,14 +235,13 @@ const ApplicantTable: React.FC<ApplicantTableProps> = ({
           </div>
         </div>
       )}
-
       {/* Table */}
       <div className="overflow-x-auto">
-        <table className="min-w-full bg-white border border-gray-200">
+        <table className={`min-w-full bg-white border border-gray-200 ${tableTextClass}`}>
           <thead className="bg-gray-50">
             <tr>
               {showBulkActions && (
-                <th className="px-4 py-3 text-left">
+                <th className={`${cellPadding} text-left`}>
                   <input
                     type="checkbox"
                     checked={isAllSelected}
@@ -186,56 +253,63 @@ const ApplicantTable: React.FC<ApplicantTableProps> = ({
                   />
                 </th>
               )}
-              <th className="px-4 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">
+              <th className={`${cellPadding} text-left text-xs font-medium text-gray-500 uppercase tracking-wider`}>
                 Applicant
               </th>
-              <th className="px-4 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">
+              <th className={`${cellPadding} text-left text-xs font-medium text-gray-500 uppercase tracking-wider`}>
                 Contact
               </th>
-              <th className="px-4 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">
+              <th className={`${cellPadding} text-left text-xs font-medium text-gray-500 uppercase tracking-wider`}>
                 Academic
               </th>
-              <th className="px-4 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">
+              <th className={`${cellPadding} text-left text-xs font-medium text-gray-500 uppercase tracking-wider`}>
                 Category
               </th>
-              <th className="px-4 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">
+              <th className={`${cellPadding} text-left text-xs font-medium text-gray-500 uppercase tracking-wider`}>
                 Mentor
               </th>
-              <th className="px-4 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">
+              <th className={`${cellPadding} text-left text-xs font-medium text-gray-500 uppercase tracking-wider`}>
                 Status
               </th>
+              <th className={`${cellPadding} text-left text-xs font-medium text-gray-500 uppercase tracking-wider`}>
+                Training
+              </th>
               {showActions && (
-                <th className="px-4 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">
+                <th className={`${cellPadding} text-left text-xs font-medium text-gray-500 uppercase tracking-wider`}>
                   Actions
                 </th>
               )}
-              <th className="px-4 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">
+              <th className={`${cellPadding} text-left text-xs font-medium text-gray-500 uppercase tracking-wider`}>
                 View
               </th>
             </tr>
           </thead>
           <tbody className="bg-white divide-y divide-gray-200">
             {currentApplicants.map((applicant) => (
-              <tr key={applicant._id} className="hover:bg-gray-50">
+              <tr
+                key={applicant._id || applicant.email}
+                className="hover:bg-gray-50 cursor-pointer"
+                onClick={() => handleRowClick(applicant.email)}
+              >
                 {showBulkActions && (
-                  <td className="px-4 py-3">
+                  <td className={cellPadding}>
                     <input
                       type="checkbox"
                       checked={selectedApplicants.has(applicant.email)}
+                      onClick={(e) => e.stopPropagation()}
                       onChange={(e) => handleSelectApplicant(applicant.email, e.target.checked)}
                       className="rounded border-gray-300 text-blue-600 focus:ring-blue-500"
                     />
                   </td>
                 )}
-                <td className="px-4 py-3">
+                <td className={cellPadding}>
                   <div className="flex flex-col">
                     <span className="text-sm font-medium text-gray-900">{applicant.name}</span>
-                    <span className="text-xs text-gray-500">CPF: {applicant.cpf}</span>
+                    <span className="text-xs text-gray-500">CPF: {applicant.cpf || 'N/A'}</span>
                     <span className="text-xs text-gray-500">
-                      {applicant.submissionTimestamp ? 
-                        `Submitted: ${formatSubmissionTime(applicant.submissionTimestamp)}` : 
-                        `Age: ${applicant.age}`
-                      }
+                      {applicant.submissionTimestamp ?
+                        `Submitted: ${formatSubmissionTime(applicant.submissionTimestamp)}` :
+                        `Age: ${applicant.age || 'N/A'}`}
                     </span>
                     {(applicant.autoApproved || applicant.manuallyApproved) && (
                       <div className="flex items-center space-x-1 mt-1">
@@ -251,7 +325,7 @@ const ApplicantTable: React.FC<ApplicantTableProps> = ({
                     )}
                   </div>
                 </td>
-                <td className="px-4 py-3">
+                <td className={cellPadding}>
                   <div className="flex flex-col space-y-1">
                     <div className="flex items-center space-x-1">
                       <Mail className="w-3 h-3 text-gray-400" />
@@ -259,24 +333,24 @@ const ApplicantTable: React.FC<ApplicantTableProps> = ({
                     </div>
                     <div className="flex items-center space-x-1">
                       <Phone className="w-3 h-3 text-gray-400" />
-                      <span className="text-xs text-gray-600">{applicant.mobileNo}</span>
+                      <span className="text-xs text-gray-600">{applicant.mobileNo || 'N/A'}</span>
                     </div>
                   </div>
                 </td>
-                <td className="px-4 py-3">
+                <td className={cellPadding}>
                   <div className="flex flex-col">
                     <span className="text-xs font-medium text-gray-900">
-                      {applicant.presentInstitute}
+                      {applicant.presentInstitute || 'N/A'}
                     </span>
                     <span className="text-xs text-gray-500">
-                      Sem {applicant.presentSemester} | SGPA: {applicant.lastSemesterSGPA}
+                      Sem {applicant.presentSemester || 'N/A'} | SGPA: {applicant.lastSemesterSGPA || 'N/A'}
                     </span>
                     <span className="text-xs text-gray-500">
-                      12th: {applicant.percentageIn10Plus2}%
+                      12th: {applicant.percentageIn10Plus2 || 'N/A'}%
                     </span>
                   </div>
                 </td>
-                <td className="px-4 py-3">
+                <td className={cellPadding}>
                   <div className="flex flex-col space-y-1">
                     <span className={`inline-flex px-2 py-1 text-xs font-semibold rounded-full ${
                       applicant.term === 'Summer' ? 'bg-yellow-100 text-yellow-800' : 'bg-blue-100 text-blue-800'
@@ -295,31 +369,53 @@ const ApplicantTable: React.FC<ApplicantTableProps> = ({
                     )}
                   </div>
                 </td>
-                <td className="px-4 py-3">
+                <td className={cellPadding}>
                   <div className="flex flex-col">
                     {applicant.mentorName ? (
                       <>
                         <span className="text-xs font-medium text-gray-900">{applicant.mentorName}</span>
-                        <span className="text-xs text-gray-500">{applicant.mentorDesignation}</span>
-                        <span className="text-xs text-gray-500">{applicant.mentorSection}</span>
+                        <span className="text-xs text-gray-500">{applicant.mentorDesignation || 'N/A'}</span>
+                        <span className="text-xs text-gray-500">{applicant.mentorSection || 'N/A'}</span>
                       </>
                     ) : (
                       <span className="text-xs text-gray-500">No mentor assigned</span>
                     )}
                   </div>
                 </td>
-                <td className="px-4 py-3">
+                <td className={cellPadding}>
                   <span className={`inline-flex px-2 py-1 text-xs font-semibold rounded-full ${getStatusColor(applicant.status)}`}>
                     {applicant.status}
                   </span>
                 </td>
+                <td className={cellPadding}>
+                  {onTrainingStatusChange ? (
+                    <select
+                      value={applicant.trainingStatus === 'Joined' ? 'Joined' : 'Not Started'}
+                      onClick={(e) => e.stopPropagation()}
+                      onChange={(e) => onTrainingStatusChange(applicant, e.target.value as TrainingStatus)}
+                      className={trainingSelectClasses}
+                    >
+                      {trainingOptions.map(option => (
+                        <option key={option} value={option}>
+                          {option}
+                        </option>
+                      ))}
+                    </select>
+                  ) : (
+                    <span
+                      className={`inline-flex px-2 py-1 text-xs font-semibold rounded-full ${getTrainingStatusColor(applicant.trainingStatus === 'Joined' ? 'Joined' : 'Not Started')}`}
+                    >
+                      {applicant.trainingStatus === 'Joined' ? 'Joined' : 'Not Started'}
+                    </span>
+                  )}
+                </td>
                 {showActions && (
-                  <td className="px-4 py-3">
+                  <td className={cellPadding}>
                     <div className="flex space-x-2">
                       {onAction && (
                         <button
-                          onClick={() => onAction(applicant)}
-                          className={`px-3 py-1 text-xs text-white rounded-lg transition-colors flex items-center space-x-1 ${actionColor}`}
+                          onClick={(e) => { e.stopPropagation(); onAction(applicant); }}
+                          className={`${actionButtonPadding} text-white rounded-lg transition-colors flex items-center space-x-1 ${actionColor}`}
                         >
                           <ActionIcon className="w-3 h-3" />
                           <span>{actionLabel}</span>
@@ -327,8 +423,8 @@ const ApplicantTable: React.FC<ApplicantTableProps> = ({
                       )}
                       {onSecondaryAction && (
                         <button
-                          onClick={() => onSecondaryAction(applicant)}
-                          className={`px-3 py-1 text-xs text-white rounded-lg transition-colors flex items-center space-x-1 ${secondaryActionColor}`}
+                          onClick={(e) => { e.stopPropagation(); onSecondaryAction(applicant); }}
+                          className={`${actionButtonPadding} text-white rounded-lg transition-colors flex items-center space-x-1 ${secondaryActionColor}`}
                         >
                           <SecondaryActionIcon className="w-3 h-3" />
                           <span>{secondaryActionLabel}</span>
@@ -337,9 +433,9 @@ const ApplicantTable: React.FC<ApplicantTableProps> = ({
                     </div>
                   </td>
                 )}
-                <td className="px-4 py-3">
+                <td className={cellPadding}>
                   <button
-                    onClick={() => setSelectedApplicant(applicant)}
+                    onClick={(e) => { e.stopPropagation(); setSelectedApplicant(applicant); }}
                     className="text-blue-600 hover:text-blue-800 transition-colors"
                   >
                     <Eye className="w-4 h-4" />
@@ -350,7 +446,6 @@ const ApplicantTable: React.FC<ApplicantTableProps> = ({
           </tbody>
         </table>
       </div>
-
       {/* Pagination */}
       {totalPages > 1 && (
         <div className="flex items-center justify-between">
@@ -366,11 +461,11 @@ const ApplicantTable: React.FC<ApplicantTableProps> = ({
               <ChevronLeft className="w-4 h-4" />
               <span>Previous</span>
             </button>
-            
+
             <span className="text-sm text-gray-700">
               Page {currentPage} of {totalPages}
             </span>
-            
+
             <button
               onClick={() => setCurrentPage(prev => Math.min(prev + 1, totalPages))}
               disabled={currentPage === totalPages}
@@ -382,7 +477,6 @@ const ApplicantTable: React.FC<ApplicantTableProps> = ({
           </div>
         </div>
       )}
-
       {/* Applicant Detail Modal */}
       {selectedApplicant && (
         <div className="fixed inset-0 bg-black bg-opacity-50 flex items-center justify-center p-4 z-50">
@@ -399,53 +493,60 @@ const ApplicantTable: React.FC<ApplicantTableProps> = ({
                   ×
                 </button>
               </div>
-              
+
               <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
                 <div>
                   <h4 className="font-medium text-gray-900 mb-3">Personal Information</h4>
                   <div className="space-y-2 text-sm">
                     <div><span className="font-medium">Name:</span> {selectedApplicant.name}</div>
-                    <div><span className="font-medium">Age:</span> {selectedApplicant.age}</div>
-                    <div><span className="font-medium">Gender:</span> {selectedApplicant.gender}</div>
+                    <div><span className="font-medium">Age:</span> {selectedApplicant.age || 'N/A'}</div>
+                    <div><span className="font-medium">Gender:</span> {selectedApplicant.gender || 'N/A'}</div>
                     <div><span className="font-medium">Email:</span> {selectedApplicant.email}</div>
-                    <div><span className="font-medium">Mobile:</span> {selectedApplicant.mobileNo}</div>
-                    <div><span className="font-medium">Address:</span> {selectedApplicant.address}</div>
-                    <div><span className="font-medium">Father/Mother:</span> {selectedApplicant.fatherMotherName}</div>
+                    <div><span className="font-medium">Mobile:</span> {selectedApplicant.mobileNo || 'N/A'}</div>
+                    <div><span className="font-medium">Address:</span> {formatAddress(selectedApplicant.address)}</div>
+                    <div><span className="font-medium">Father/Mother:</span> {selectedApplicant.fatherMotherName || 'N/A'}</div>
                   </div>
                 </div>
-                
+
                 <div>
                   <h4 className="font-medium text-gray-900 mb-3">Academic Information</h4>
                   <div className="space-y-2 text-sm">
-                    <div><span className="font-medium">Institute:</span> {selectedApplicant.presentInstitute}</div>
-                    <div><span className="font-medium">Semester:</span> {selectedApplicant.presentSemester}</div>
-                    <div><span className="font-medium">SGPA:</span> {selectedApplicant.lastSemesterSGPA}</div>
-                    <div><span className="font-medium">12th Percentage:</span> {selectedApplicant.percentageIn10Plus2}%</div>
-                    <div><span className="font-medium">Training Area:</span> {selectedApplicant.areasOfTraining}</div>
+                    <div><span className="font-medium">Institute:</span> {selectedApplicant.presentInstitute || 'N/A'}</div>
+                    <div><span className="font-medium">Semester:</span> {selectedApplicant.presentSemester || 'N/A'}</div>
+                    <div><span className="font-medium">SGPA:</span> {selectedApplicant.lastSemesterSGPA || 'N/A'}</div>
+                    <div><span className="font-medium">12th Percentage:</span> {selectedApplicant.percentageIn10Plus2 || 'N/A'}%</div>
+                    <div><span className="font-medium">Training Area:</span> {selectedApplicant.areasOfTraining || 'N/A'}</div>
                   </div>
                 </div>
-                
+
                 <div>
                   <h4 className="font-medium text-gray-900 mb-3">Application Details</h4>
                   <div className="space-y-2 text-sm">
                     {selectedApplicant.submissionTimestamp && (
                       <div><span className="font-medium">Submitted:</span> {formatSubmissionTime(selectedApplicant.submissionTimestamp)}</div>
                     )}
-                    <div><span className="font-medium">CPF:</span> {selectedApplicant.cpf}</div>
-                    <div><span className="font-medium">Category:</span> {selectedApplicant.category}</div>
-                    <div><span className="font-medium">Quota:</span> {selectedApplicant.quotaCategory}</div>
-                    <div><span className="font-medium">Term:</span> {selectedApplicant.term}</div>
-                    <div><span className="font-medium">Status:</span> {selectedApplicant.status}</div>
+                    <div><span className="font-medium">CPF:</span> {selectedApplicant.cpf || 'N/A'}</div>
+                    <div><span className="font-medium">Category:</span> {selectedApplicant.category || 'N/A'}</div>
+                    <div><span className="font-medium">Quota:</span> {selectedApplicant.quotaCategory || 'N/A'}</div>
+                    <div><span className="font-medium">Term:</span> {selectedApplicant.term || 'N/A'}</div>
+                    <div><span className="font-medium">Status:</span> {selectedApplicant.status || 'N/A'}</div>
                     <div><span className="font-medium">Late Application:</span> {selectedApplicant.lateApplication ? 'Yes' : 'No'}</div>
+                    <div><span className="font-medium">Training Status:</span> {selectedApplicant.trainingStatus === 'Joined' ? 'Joined' : 'Not Started'}</div>
+                    {selectedApplicant.trainingStartDate && (
+                      <div><span className="font-medium">Training Start:</span> {formatTrainingDate(selectedApplicant.trainingStartDate)}</div>
+                    )}
+                    {selectedApplicant.trainingJoinDate && (
+                      <div><span className="font-medium">Joined On:</span> {formatTrainingDate(selectedApplicant.trainingJoinDate)}</div>
+                    )}
                     {selectedApplicant.autoApproved && (
-                      <div><span className="font-medium">Auto Approved:</span> Yes ({selectedApplicant.approvalReason})</div>
+                      <div><span className="font-medium">Auto Approved:</span> Yes ({selectedApplicant.approvalReason || ''})</div>
                     )}
                     {selectedApplicant.manuallyApproved && (
                       <div><span className="font-medium">Manually Approved:</span> Yes</div>
                     )}
                   </div>
                 </div>
-                
+
                 <div>
                   <h4 className="font-medium text-gray-900 mb-3">Mentor Information</h4>
                   <div className="space-y-2 text-sm">

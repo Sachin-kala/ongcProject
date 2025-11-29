@@ -1,38 +1,58 @@
+
 const express = require('express');
 const router = express.Router();
+
+const mentorFields = [
+  'mentorName',
+  'mentorDesignation',
+  'mentorSection',
+  'mentorLocation',
+  'mentorEmail',
+  'mentorMobileNo',
+  'mentorCpf'
+];
+
+const buildMentorPayload = (body = {}) => {
+  const mentorPayload = {};
+  mentorFields.forEach((field) => {
+    if (body[field] !== undefined) {
+      mentorPayload[field] = body[field] || '';
+    }
+  });
+  return mentorPayload;
+};
 const { authenticateToken, requireRole } = require('./auth');
 const Applicant = require('../models/Applicant');
 const { createEmailTransporter } = require('../index');
 
 console.log('👥 [APPLICANTS_ROUTES] Initializing applicant routes');
 
-// Get all applicants
-router.get('/', authenticateToken, requireRole(['admin', 'hr_manager']), async (req, res) => {
+// Get all applicants (with optional filters)
+router.get('/', authenticateToken, requireRole(['admin', 'hr_manager', 'viewer']), async (req, res) => {
   try {
-    console.log('📋 [APPLICANTS] Getting all applicants');
-    const applicants = await Applicant.find().sort({ createdAt: -1 });
-    console.log(`✅ [APPLICANTS] Found ${applicants.length} applicants`);
-    
-    res.json({
-      success: true,
-      data: applicants
-    });
+    console.log('[APPLICANTS] Getting applicants with filters:', req.query);
+
+    const filters = {};
+    if (req.query.status) filters.status = req.query.status;
+    if (req.query.trainingStatus) filters.trainingStatus = req.query.trainingStatus;
+    if (req.query.autoApproved !== undefined) filters.autoApproved = req.query.autoApproved == 'true';
+    if (req.query.isOngcWard !== undefined) filters.isOngcWard = req.query.isOngcWard == 'true';
+    if (req.query.term) filters.term = req.query.term;
+    if (req.query.quotaCategory) filters.quotaCategory = req.query.quotaCategory;
+
+    const applicants = await Applicant.find(filters).sort({ createdAt: -1 });
+    res.json({ success: true, data: applicants });
   } catch (error) {
-    console.error('❌ [APPLICANTS] Error getting applicants:', error);
-    res.status(500).json({
-      success: false,
-      message: 'Failed to fetch applicants'
-    });
+    console.error('[APPLICANTS] Error getting applicants:', error);
+    res.status(500).json({ success: false, message: 'Failed to fetch applicants', error: error.message });
   }
 });
-
 // Get pending applicants
-router.get('/pending', authenticateToken, requireRole(['admin', 'hr_manager']), async (req, res) => {
+router.get('/pending', authenticateToken, requireRole(['admin', 'hr_manager', 'viewer']), async (req, res) => {
   try {
     console.log('📋 [APPLICANTS] Getting pending applicants');
-    const applicants = await Applicant.findPending().sort({ createdAt: -1 });
+    const applicants = await Applicant.find({ status: 'Pending' }).sort({ createdAt: -1 });
     console.log(`✅ [APPLICANTS] Found ${applicants.length} pending applicants`);
-    
     res.json({
       success: true,
       data: applicants
@@ -41,18 +61,18 @@ router.get('/pending', authenticateToken, requireRole(['admin', 'hr_manager']), 
     console.error('❌ [APPLICANTS] Error getting pending applicants:', error);
     res.status(500).json({
       success: false,
-      message: 'Failed to fetch pending applicants'
+      message: 'Failed to fetch pending applicants',
+      error: error.message
     });
   }
 });
 
 // Get shortlisted applicants
-router.get('/shortlisted', authenticateToken, requireRole(['admin', 'hr_manager']), async (req, res) => {
+router.get('/shortlisted', authenticateToken, requireRole(['admin', 'hr_manager', 'viewer']), async (req, res) => {
   try {
     console.log('📋 [APPLICANTS] Getting shortlisted applicants');
-    const applicants = await Applicant.findShortlisted().sort({ 'shortlisted.shortlistedAt': -1 });
+    const applicants = await Applicant.find({ status: 'Shortlisted' }).sort({ createdAt: -1 });
     console.log(`✅ [APPLICANTS] Found ${applicants.length} shortlisted applicants`);
-    
     res.json({
       success: true,
       data: applicants
@@ -61,18 +81,18 @@ router.get('/shortlisted', authenticateToken, requireRole(['admin', 'hr_manager'
     console.error('❌ [APPLICANTS] Error getting shortlisted applicants:', error);
     res.status(500).json({
       success: false,
-      message: 'Failed to fetch shortlisted applicants'
+      message: 'Failed to fetch shortlisted applicants',
+      error: error.message
     });
   }
 });
 
 // Get approved applicants
-router.get('/approved', authenticateToken, requireRole(['admin', 'hr_manager']), async (req, res) => {
+router.get('/approved', authenticateToken, requireRole(['admin', 'hr_manager', 'viewer']), async (req, res) => {
   try {
     console.log('📋 [APPLICANTS] Getting approved applicants');
-    const applicants = await Applicant.findApproved().sort({ 'approved.approvedAt': -1 });
+    const applicants = await Applicant.find({ status: 'Approved' }).sort({ createdAt: -1 });
     console.log(`✅ [APPLICANTS] Found ${applicants.length} approved applicants`);
-    
     res.json({
       success: true,
       data: applicants
@@ -81,8 +101,184 @@ router.get('/approved', authenticateToken, requireRole(['admin', 'hr_manager']),
     console.error('❌ [APPLICANTS] Error getting approved applicants:', error);
     res.status(500).json({
       success: false,
-      message: 'Failed to fetch approved applicants'
+      message: 'Failed to fetch approved applicants',
+      error: error.message
     });
+  }
+});
+
+// Bulk insert applicants
+router.post('/bulk', authenticateToken, requireRole(['admin', 'hr_manager']), async (req, res) => {
+  try {
+    console.log('📋 [APPLICANTS] Bulk inserting applicants');
+    const applicantsData = req.body;
+
+    if (!Array.isArray(applicantsData)) {
+      return res.status(400).json({
+        success: false,
+        message: 'Expected an array of applicants'
+      });
+    }
+
+    // Clean and validate each applicant
+    const cleanedApplicants = applicantsData.map(applicant => {
+      // Clean gender
+      let cleanedGender = applicant.gender || 'Male';
+      const genderLower = cleanedGender.toLowerCase();
+
+      if (genderLower.includes('पुरुष') || genderLower.includes('male') || genderLower.includes('पुरुष/male')) {
+        cleanedGender = 'Male';
+      } else if (genderLower.includes('महिला') || genderLower.includes('female') || genderLower.includes('महिला/female')) {
+        cleanedGender = 'Female';
+      } else if (genderLower.includes('अन्य') || genderLower.includes('other')) {
+        cleanedGender = 'Other';
+      }
+
+      // Clean address
+      let cleanedAddress = applicant.address || '';
+      if (typeof cleanedAddress === 'object') {
+        const addr = cleanedAddress;
+        cleanedAddress = `${addr.street || ''}, ${addr.city || ''}, ${addr.state || ''} - ${addr.pincode || ''}, ${addr.country || ''}`.trim().replace(/^,\s*|\s*,/g, '');
+      }
+
+      // Check for ONGC ward status
+      const isONGCWard = 
+        (applicant.fatherMotherOccupation || '').toLowerCase().includes('ongc') ||
+        (applicant.fatherMotherOccupation || '').toLowerCase().includes('oil and natural gas') ||
+        (applicant.guardianOccupationDetails || '').toLowerCase().includes('ongc') ||
+        (applicant.guardianOccupationDetails || '').toLowerCase().includes('oil and natural gas');
+
+      const normalizedTrainingStatus = applicant.trainingStatus === 'Joined' ? 'Joined' : 'Not Started';
+
+      // Create cleaned applicant object with auto-approval if ONGC ward
+      const cleanedApplicant = {
+        name: applicant.name || '',
+        email: applicant.email || '',
+        mobileNo: applicant.mobileNo || applicant.phone || '',
+        gender: cleanedGender,
+        address: cleanedAddress,
+        fatherMotherName: applicant.fatherMotherName || '',
+        fatherMotherOccupation: applicant.fatherMotherOccupation || '',
+        guardianOccupationDetails: applicant.guardianOccupationDetails || '',
+        presentInstitute: applicant.presentInstitute || applicant.education?.institution || '',
+        areasOfTraining: applicant.areasOfTraining || applicant.appliedFor || '',
+        presentSemester: applicant.presentSemester || '',
+        lastSemesterSGPA: applicant.lastSemesterSGPA || applicant.education?.cgpa || 0,
+        percentageIn10Plus2: applicant.percentageIn10Plus2 || applicant.education?.percentage || 0,
+        cpf: applicant.cpf || '',
+        category: applicant.category || '',
+        quotaCategory: applicant.quotaCategory || 'General',
+        term: applicant.term || 'Summer',
+        lateApplication: applicant.lateApplication || false,
+        status: isONGCWard ? 'Approved' : 'Pending',
+        submissionTimestamp: applicant.submissionTimestamp || new Date(),
+        age: applicant.age || 0,
+        phone: applicant.phone || '',
+        location: applicant.location || '',
+        registrationNumber: applicant.registrationNumber || `APP-${Date.now()}-${Math.random().toString(36).substr(2, 9)}`,
+        appliedFor: applicant.appliedFor || 'Internship',
+        uploadDate: new Date(),
+        processedBy: req.user?.email || 'system',
+        autoApproved: isONGCWard,
+        isOngcWard: isONGCWard,
+        trainingStatus: normalizedTrainingStatus,
+        trainingStartDate: normalizedTrainingStatus === 'Joined' ? (applicant.trainingStartDate || new Date()) : null,
+        trainingJoinDate: normalizedTrainingStatus === 'Joined' ? (applicant.trainingJoinDate || new Date()) : null,
+        approved: isONGCWard ? {
+          isApproved: true,
+          approvedBy: 'system',
+          approvedAt: new Date(),
+          approvalReason: 'Auto-approved - ONGC Ward',
+          approvalNotes: 'Automatically approved as applicant is an ONGC employee ward',
+          offerLetterSent: false,
+          offerLetterSentAt: null
+        } : null,
+        emailsSent: isONGCWard ? ['auto_approval_notification'] : []
+      };
+
+      return cleanedApplicant;
+    });
+
+    // Validate each applicant
+    for (const applicant of cleanedApplicants) {
+      if (!applicant.email || !applicant.name) {
+        return res.status(400).json({
+          success: false,
+          message: 'Each applicant must have an email and name'
+        });
+      }
+    }
+
+    // Insert all applicants
+    const result = await Applicant.insertMany(cleanedApplicants, { ordered: false });
+    
+    // Count auto-approved applicants
+    const autoApprovedCount = result.filter(app => app.autoApproved).length;
+    
+    console.log(`✅ [APPLICANTS] Inserted ${result.length} applicants`);
+    console.log(`✅ [APPLICANTS] ${autoApprovedCount} ONGC ward applicants auto-approved`);
+
+    // Send notifications for auto-approved applicants
+    const autoApprovedApplicants = result.filter(app => app.autoApproved);
+    if (autoApprovedApplicants.length > 0) {
+      console.log('📧 [APPLICANTS] Sending auto-approval notifications');
+      // You can implement email notifications here
+    }
+
+    res.json({
+      success: true,
+      message: `Applicants saved successfully. ${autoApprovedCount} ONGC ward applicants auto-approved.`,
+      data: result,
+      autoApprovedCount: autoApprovedCount
+    });
+  } catch (error) {
+    console.error('❌ [APPLICANTS] Error saving applicants:', error);
+
+    // Handle duplicate key errors gracefully
+    if (error.code === 11000) {
+      return res.status(400).json({
+        success: false,
+        message: 'Duplicate applicant found (email already exists)',
+        error: error.message
+      });
+    }
+
+    res.status(500).json({
+      success: false,
+      message: 'Failed to save applicants',
+      error: error.message
+    });
+  }
+});
+// Approve an applicant
+router.post('/approve/:id', authenticateToken, requireRole(['admin', 'hr_manager']), async (req, res) => {
+  try {
+    const { id } = req.params;
+    const { approvedBy, reason, notes } = req.body;
+    const applicant = await Applicant.findById(id);
+    if (!applicant) return res.status(404).json({ success: false, message: 'Applicant not found' });
+
+    const updated = await applicant.markAsApproved(approvedBy, reason, notes);
+    return res.json({ success: true, message: 'Applicant approved successfully', data: updated });
+  } catch (error) {
+    console.error('❌ [APPROVE] Error approving applicant:', error);
+    res.status(500).json({ success: false, message: 'Failed to approve applicant', error: error.message });
+  }
+});
+
+// Reject an applicant
+router.patch('/:id/reject', authenticateToken, requireRole(['admin', 'hr_manager']), async (req, res) => {
+  try {
+    const { id } = req.params;
+    const { rejectedBy, reason } = req.body;
+    const applicant = await Applicant.findById(id);
+    if (!applicant) return res.status(404).json({ success: false, message: 'Applicant not found' });
+
+    const updated = await applicant.markAsRejected(rejectedBy, reason);
+    return res.json({ success: true, message: 'Applicant rejected successfully', data: updated });
+  } catch (error) {
+    console.error('❌ [REJECT] Error rejecting applicant:', error);
+    res.status(500).json({ success: false, message: 'Failed to reject applicant', error: error.message });
   }
 });
 
@@ -92,316 +288,266 @@ router.post('/shortlist/:id', authenticateToken, requireRole(['admin', 'hr_manag
     const { id } = req.params;
     const { reason, notes } = req.body;
     const shortlistedBy = req.user.email;
-    
-    console.log('📋 [SHORTLIST] Shortlisting applicant:', id);
-    console.log('👤 [SHORTLIST] Shortlisted by:', shortlistedBy);
-    
     const applicant = await Applicant.findById(id);
-    if (!applicant) {
-      console.log('❌ [SHORTLIST] Applicant not found');
-      return res.status(404).json({
-        success: false,
-        message: 'Applicant not found'
-      });
-    }
-    
-    await applicant.markAsShortlisted(shortlistedBy, reason, notes);
-    console.log('✅ [SHORTLIST] Applicant shortlisted successfully');
-    
-    // Send shortlisting email
-    try {
-      const transporter = createEmailTransporter();
-      const mailOptions = {
-        from: `"ONGC Dehradun - SAIL" <${process.env.EMAIL_USER}>`,
-        to: applicant.email,
-        subject: 'Congratulations! You have been shortlisted',
-        html: `
-          <h1>Congratulations!</h1>
-          <p>Dear ${applicant.name},</p>
-          <p>We are pleased to inform you that your application for <strong>${applicant.appliedFor}</strong> has been shortlisted.</p>
-          <p><strong>Registration Number:</strong> ${applicant.registrationNumber}</p>
-          ${reason ? `<p><strong>Reason:</strong> ${reason}</p>` : ''}
-          ${notes ? `<p><strong>Notes:</strong> ${notes}</p>` : ''}
-          <p>We will contact you soon with further details.</p>
-          <p>Best regards,<br>ONGC Dehradun Team</p>
-        `
-      };
-      
-      const info = await transporter.sendMail(mailOptions);
-      console.log('📧 [SHORTLIST] Shortlisting email sent:', info.messageId);
-      
-      // Record email in applicant history
-      await applicant.addEmailRecord({
-        to: applicant.email,
-        subject: 'Congratulations! You have been shortlisted',
-        content: mailOptions.html,
-        status: 'sent',
-        messageId: info.messageId
-      });
-      
-    } catch (emailError) {
-      console.error('❌ [SHORTLIST] Failed to send email:', emailError);
-      // Still record the email attempt
-      await applicant.addEmailRecord({
-        to: applicant.email,
-        subject: 'Congratulations! You have been shortlisted',
-        content: 'Email failed to send',
-        status: 'failed'
-      });
-    }
-    
-    res.json({
-      success: true,
-      message: 'Applicant shortlisted successfully',
-      data: applicant
-    });
-    
+    if (!applicant) return res.status(404).json({ success: false, message: 'Applicant not found' });
+
+    const updated = await applicant.markAsShortlisted(shortlistedBy, reason, notes);
+    return res.json({ success: true, message: 'Applicant shortlisted successfully', data: updated });
   } catch (error) {
     console.error('❌ [SHORTLIST] Error shortlisting applicant:', error);
-    res.status(500).json({
-      success: false,
-      message: 'Failed to shortlist applicant'
-    });
+    res.status(500).json({ success: false, message: 'Failed to shortlist applicant', error: error.message });
   }
 });
 
-// Approve a shortlisted applicant
-router.post('/approve/:id', authenticateToken, requireRole(['admin', 'hr_manager']), async (req, res) => {
+// Bulk approve
+router.post('/bulk-approve', authenticateToken, requireRole(['admin', 'hr_manager']), async (req, res) => {
   try {
-    const { id } = req.params;
-    const { reason, notes } = req.body;
-    const approvedBy = req.user.email;
-    
-    console.log('📋 [APPROVE] Approving applicant:', id);
-    console.log('👤 [APPROVE] Approved by:', approvedBy);
-    
-    const applicant = await Applicant.findById(id);
-    if (!applicant) {
-      console.log('❌ [APPROVE] Applicant not found');
-      return res.status(404).json({
-        success: false,
-        message: 'Applicant not found'
-      });
+    const { applicantIds, approvedBy, reason } = req.body;
+    const updatedApplicants = [];
+    const errors = [];
+
+    for (const id of applicantIds) {
+      try {
+        const applicant = await Applicant.findById(id);
+        if (!applicant) { errors.push(`Applicant ${id} not found`); continue; }
+        const updated = await applicant.markAsApproved(approvedBy, reason, 'Bulk approved');
+        updatedApplicants.push(updated);
+      } catch (err) {
+        errors.push(`Failed to approve ${id}: ${err.message}`);
+      }
     }
-    
-    if (!applicant.shortlisted.isShortlisted) {
-      console.log('❌ [APPROVE] Applicant is not shortlisted');
+
+    return res.json({ success: true, message: `Successfully approved ${updatedApplicants.length} applicants`, data: updatedApplicants, errors: errors.length ? errors : undefined });
+  } catch (error) {
+    console.error('❌ [BULK_APPROVE] Error bulk approving applicants:', error);
+    res.status(500).json({ success: false, message: 'Failed to bulk approve applicants', error: error.message });
+  }
+});
+
+// Bulk reject (similar treatment)
+router.patch('/bulk-reject', authenticateToken, requireRole(['admin', 'hr_manager']), async (req, res) => {
+  try {
+    const { applicantIds, rejectedBy, reason } = req.body;
+    const updatedApplicants = [];
+    const errors = [];
+
+    for (const id of applicantIds) {
+      try {
+        const applicant = await Applicant.findById(id);
+        if (!applicant) { errors.push(`Applicant ${id} not found`); continue; }
+        const updated = await applicant.markAsRejected(rejectedBy, reason);
+        updatedApplicants.push(updated);
+      } catch (err) {
+        errors.push(`Failed to reject ${id}: ${err.message}`);
+      }
+    }
+
+    return res.json({ success: true, message: `Successfully rejected ${updatedApplicants.length} applicants`, data: updatedApplicants, errors: errors.length ? errors : undefined });
+  } catch (error) {
+    console.error('❌ [BULK_REJECT] Error bulk rejecting applicants:', error);
+    res.status(500).json({ success: false, message: 'Failed to bulk reject applicants', error: error.message });
+  }
+});
+
+// Bulk update mentor details
+router.patch('/bulk/mentor', authenticateToken, requireRole(['admin', 'hr_manager']), async (req, res) => {
+  try {
+    const { applicantIds, mentor } = req.body;
+
+    if (!Array.isArray(applicantIds) || applicantIds.length === 0) {
       return res.status(400).json({
         success: false,
-        message: 'Applicant must be shortlisted before approval'
+        message: 'Applicant IDs are required to assign mentor details'
       });
     }
-    
-    await applicant.markAsApproved(approvedBy, reason, notes);
-    console.log('✅ [APPROVE] Applicant approved successfully');
-    
-    // Send approval email
-    try {
-      const transporter = createEmailTransporter();
-      const mailOptions = {
-        from: `"ONGC Dehradun - SAIL" <${process.env.EMAIL_USER}>`,
-        to: applicant.email,
-        subject: 'Congratulations! Your application has been approved',
-        html: `
-          <h1>Congratulations!</h1>
-          <p>Dear ${applicant.name},</p>
-          <p>We are delighted to inform you that your application for <strong>${applicant.appliedFor}</strong> has been approved!</p>
-          <p><strong>Registration Number:</strong> ${applicant.registrationNumber}</p>
-          ${reason ? `<p><strong>Reason:</strong> ${reason}</p>` : ''}
-          ${notes ? `<p><strong>Notes:</strong> ${notes}</p>` : ''}
-          <p>You will receive an offer letter shortly.</p>
-          <p>Best regards,<br>ONGC Dehradun Team</p>
-        `
-      };
-      
-      const info = await transporter.sendMail(mailOptions);
-      console.log('📧 [APPROVE] Approval email sent:', info.messageId);
-      
-      // Record email in applicant history
-      await applicant.addEmailRecord({
-        to: applicant.email,
-        subject: 'Congratulations! Your application has been approved',
-        content: mailOptions.html,
-        status: 'sent',
-        messageId: info.messageId
-      });
-      
-    } catch (emailError) {
-      console.error('❌ [APPROVE] Failed to send email:', emailError);
-      // Still record the email attempt
-      await applicant.addEmailRecord({
-        to: applicant.email,
-        subject: 'Congratulations! Your application has been approved',
-        content: 'Email failed to send',
-        status: 'failed'
-      });
-    }
-    
-    res.json({
-      success: true,
-      message: 'Applicant approved successfully',
-      data: applicant
-    });
-    
-  } catch (error) {
-    console.error('❌ [APPROVE] Error approving applicant:', error);
-    res.status(500).json({
-      success: false,
-      message: 'Failed to approve applicant'
-    });
-  }
-});
 
-// Send multiple emails to an applicant
-router.post('/:id/send-email', authenticateToken, requireRole(['admin', 'hr_manager']), async (req, res) => {
-  try {
-    const { id } = req.params;
-    const { subject, content, sendTo } = req.body;
-    
-    console.log('📧 [EMAIL] Sending email to applicant:', id);
-    console.log('📧 [EMAIL] Subject:', subject);
-    console.log('📧 [EMAIL] Send to:', sendTo);
-    
-    const applicant = await Applicant.findById(id);
-    if (!applicant) {
-      console.log('❌ [EMAIL] Applicant not found');
-      return res.status(404).json({
-        success: false,
-        message: 'Applicant not found'
-      });
-    }
-    
-    const emailAddress = sendTo || applicant.email;
-    
-    // Send email
-    try {
-      const transporter = createEmailTransporter();
-      const mailOptions = {
-        from: `"ONGC Dehradun - SAIL" <${process.env.EMAIL_USER}>`,
-        to: emailAddress,
-        subject: subject,
-        html: content
-      };
-      
-      const info = await transporter.sendMail(mailOptions);
-      console.log('📧 [EMAIL] Email sent successfully:', info.messageId);
-      
-      // Record email in applicant history
-      await applicant.addEmailRecord({
-        to: emailAddress,
-        subject: subject,
-        content: content,
-        status: 'sent',
-        messageId: info.messageId
-      });
-      
-      res.json({
-        success: true,
-        message: 'Email sent successfully',
-        messageId: info.messageId
-      });
-      
-    } catch (emailError) {
-      console.error('❌ [EMAIL] Failed to send email:', emailError);
-      
-      // Record failed email attempt
-      await applicant.addEmailRecord({
-        to: emailAddress,
-        subject: subject,
-        content: content,
-        status: 'failed'
-      });
-      
-      res.status(500).json({
-        success: false,
-        message: 'Failed to send email',
-        error: emailError.message
-      });
-    }
-    
-  } catch (error) {
-    console.error('❌ [EMAIL] Error sending email:', error);
-    res.status(500).json({
-      success: false,
-      message: 'Failed to send email'
-    });
-  }
-});
-
-// Get email history for an applicant
-router.get('/:id/emails', authenticateToken, requireRole(['admin', 'hr_manager']), async (req, res) => {
-  try {
-    const { id } = req.params;
-    
-    console.log('📧 [EMAILS] Getting email history for applicant:', id);
-    
-    const applicant = await Applicant.findById(id);
-    if (!applicant) {
-      console.log('❌ [EMAILS] Applicant not found');
-      return res.status(404).json({
-        success: false,
-        message: 'Applicant not found'
-      });
-    }
-    
-    console.log(`✅ [EMAILS] Found ${applicant.emailsSent.length} emails`);
-    
-    res.json({
-      success: true,
-      data: applicant.emailsSent
-    });
-    
-  } catch (error) {
-    console.error('❌ [EMAILS] Error getting email history:', error);
-    res.status(500).json({
-      success: false,
-      message: 'Failed to fetch email history'
-    });
-  }
-});
-
-// Mark offer letter as sent
-router.patch('/:id/offer-letter', authenticateToken, requireRole(['admin', 'hr_manager']), async (req, res) => {
-  try {
-    const { id } = req.params;
-    
-    console.log('📋 [OFFER] Marking offer letter as sent for applicant:', id);
-    
-    const applicant = await Applicant.findById(id);
-    if (!applicant) {
-      console.log('❌ [OFFER] Applicant not found');
-      return res.status(404).json({
-        success: false,
-        message: 'Applicant not found'
-      });
-    }
-    
-    if (!applicant.approved.isApproved) {
-      console.log('❌ [OFFER] Applicant is not approved');
+    const mentorPayload = buildMentorPayload(mentor);
+    if (Object.keys(mentorPayload).length === 0) {
       return res.status(400).json({
         success: false,
-        message: 'Applicant must be approved before sending offer letter'
+        message: 'No mentor details provided'
       });
     }
-    
-    await applicant.markOfferLetterSent();
-    console.log('✅ [OFFER] Offer letter marked as sent');
-    
-    res.json({
+
+    const updatedApplicants = [];
+    const errors = [];
+
+    for (const id of applicantIds) {
+      try {
+        const applicant = await Applicant.findById(id);
+        if (!applicant) { errors.push(`Applicant ${id} not found`); continue; }
+
+        Object.assign(applicant, mentorPayload);
+        if (mentorPayload.mentorName) {
+          applicant.mentorDetailsAvailable = 'Yes';
+        }
+        applicant.updatedAt = new Date();
+        await applicant.save();
+        updatedApplicants.push(applicant);
+      } catch (err) {
+        errors.push(`Failed to update mentor for ${id}: ${err.message}`);
+      }
+    }
+
+    return res.json({
       success: true,
-      message: 'Offer letter marked as sent',
+      message: `Mentor details updated for ${updatedApplicants.length} applicant(s)`,
+      data: updatedApplicants,
+      errors: errors.length ? errors : undefined
+    });
+  } catch (error) {
+    console.error('�?O [BULK_MENTOR] Error updating mentor details:', error);
+    res.status(500).json({ success: false, message: 'Failed to update mentor details', error: error.message });
+  }
+});
+
+// Update mentor details for a single applicant
+router.patch('/:id/mentor', authenticateToken, requireRole(['admin', 'hr_manager']), async (req, res) => {
+  try {
+    const { id } = req.params;
+    const mentorPayload = buildMentorPayload(req.body);
+
+    if (Object.keys(mentorPayload).length === 0) {
+      return res.status(400).json({
+        success: false,
+        message: 'No mentor details provided'
+      });
+    }
+
+    const applicant = await Applicant.findById(id);
+    if (!applicant) {
+      return res.status(404).json({
+        success: false,
+        message: 'Applicant not found'
+      });
+    }
+
+    Object.assign(applicant, mentorPayload);
+    if (mentorPayload.mentorName) {
+      applicant.mentorDetailsAvailable = 'Yes';
+    }
+    applicant.updatedAt = new Date();
+    await applicant.save();
+
+    return res.json({
+      success: true,
+      message: 'Mentor details updated successfully',
       data: applicant
     });
-    
   } catch (error) {
-    console.error('❌ [OFFER] Error marking offer letter:', error);
+    console.error('�?O [MENTOR_UPDATE] Error updating mentor details:', error);
     res.status(500).json({
       success: false,
-      message: 'Failed to mark offer letter as sent'
+      message: 'Failed to update mentor details',
+      error: error.message
+    });
+  }
+});
+
+// Update training status
+router.patch('/:id/training-status', authenticateToken, requireRole(['admin', 'hr_manager']), async (req, res) => {
+  try {
+    const { id } = req.params;
+    const { trainingStatus, startedAt, joinedAt } = req.body;
+    const validStatuses = ['Not Started', 'Joined'];
+
+    if (!trainingStatus || !validStatuses.includes(trainingStatus)) {
+      return res.status(400).json({
+        success: false,
+        message: 'Invalid training status provided'
+      });
+    }
+
+    const applicant = await Applicant.findById(id);
+    if (!applicant) {
+      return res.status(404).json({
+        success: false,
+        message: 'Applicant not found'
+      });
+    }
+
+    const parseDate = (value) => {
+      if (!value) return null;
+      const dateValue = new Date(value);
+      return isNaN(dateValue.getTime()) ? null : dateValue;
+    };
+
+    const updatePayload = { trainingStatus };
+
+    if (trainingStatus === 'Not Started') {
+      updatePayload.trainingStartDate = null;
+      updatePayload.trainingJoinDate = null;
+    } else if (trainingStatus === 'Joined') {
+      updatePayload.trainingStartDate = parseDate(startedAt) || applicant.trainingStartDate || new Date();
+      updatePayload.trainingJoinDate = parseDate(joinedAt) || new Date();
+    }
+
+    const updatedApplicant = await Applicant.findByIdAndUpdate(
+      id,
+      updatePayload,
+      { new: true }
+    );
+
+    return res.json({
+      success: true,
+      message: 'Training status updated successfully',
+      data: updatedApplicant
+    });
+  } catch (error) {
+    console.error('�?O [TRAINING_STATUS] Error updating training status:', error);
+    res.status(500).json({
+      success: false,
+      message: 'Failed to update training status',
+      error: error.message
+    });
+  }
+});
+
+// Remove from approved list
+router.patch('/:id/remove-approval', authenticateToken, requireRole(['admin', 'hr_manager']), async (req, res) => {
+  try {
+    const { id } = req.params;
+    console.log('📋 [REMOVE_APPROVAL] Removing approval for applicant:', id);
+
+    const applicant = await Applicant.findById(id);
+    if (!applicant) {
+      console.log('❌ [REMOVE_APPROVAL] Applicant not found');
+      return res.status(404).json({
+        success: false,
+        message: 'Applicant not found'
+      });
+    }
+
+    if (applicant.status !== 'Approved') {
+      console.log('❌ [REMOVE_APPROVAL] Applicant is not approved');
+      return res.status(400).json({
+        success: false,
+        message: 'Applicant is not approved'
+      });
+    }
+
+    applicant.status = 'Pending';
+    applicant.manuallyApproved = false;
+    applicant.autoApproved = false;
+    applicant.approvalReason = '';
+    applicant.updatedAt = new Date();
+    await applicant.save();
+
+    console.log('✅ [REMOVE_APPROVAL] Approval removed successfully');
+    res.json({
+      success: true,
+      message: 'Applicant removed from approved list successfully',
+      data: applicant
+    });
+  } catch (error) {
+    console.error('❌ [REMOVE_APPROVAL] Error removing approval:', error);
+    res.status(500).json({
+      success: false,
+      message: 'Failed to remove approval',
+      error: error.message
     });
   }
 });
 
 console.log('✅ [APPLICANTS_ROUTES] Applicant routes defined');
-
-module.exports = router; 
+module.exports = router;
